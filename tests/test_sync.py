@@ -9,6 +9,8 @@ description alongside a poster and a "Watched on" sentence.
 from __future__ import annotations
 
 import pytest
+from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
+from test_enrich import FakeClient, tmdb_response
 
 from projectsummer.core import db, sync
 from projectsummer.core.enrich import enrich_all
@@ -21,9 +23,6 @@ from projectsummer.core.sync import (
     resolve_username,
     sync_feed,
 )
-
-from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
-from test_enrich import FakeClient, tmdb_response
 
 SHINING_TMDB, ALIEN_TMDB, GODFATHER_TMDB, SOLARIS_TMDB = 694, 348, 238, 393
 NEW_FILM_TMDB = 1234
@@ -171,7 +170,11 @@ def test_no_username_anywhere_says_what_to_do(empty_conn, monkeypatch):
         resolve_username()
 
 
-def test_a_bad_username_is_a_message_not_a_traceback(empty_conn):
+def test_a_bad_username_is_a_message_not_a_traceback(empty_conn, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise OSError("unknown user")
+
+    monkeypatch.setattr(sync.urllib.request, "urlopen", unavailable)
     with pytest.raises(FeedUnavailableError, match="Check the username"):
         sync.fetch_feed("a-user-that-does-not-exist-------")
 
@@ -370,3 +373,189 @@ def test_sync_leaves_people_an_earlier_enrich_did_not_reach(library):
 
     assert client.people_requested == []
     assert report.new_people == 0
+
+
+def test_rss_survives_rebuild_in_chronological_order(library, export):
+    newer = watch_item(SOLARIS_TMDB, "Solaris", watched="2026-09-16", rating="5", rewatch="Yes")
+    older = watch_item(SOLARIS_TMDB, "Solaris", watched="2026-09-10", rating="2",
+                       published="Thu, 10 Sep 2026 12:58:33 +1200")
+    sync_feed(username="someone", xml=feed(newer + older), client=FakeClient())
+
+    def verify():
+        assert library.execute("SELECT watched, my_rating FROM films WHERE tmdb_id = 393").fetchone() == (True, 5)
+        assert library.execute(
+            "SELECT rating, rewatch FROM diary_entries WHERE tmdb_id = 393 ORDER BY watched_date"
+        ).fetchall() == [(2, False), (5, True)]
+
+    verify()
+    enrich_all(client=FakeClient())
+    verify()
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    verify()
+
+
+def test_matching_export_takes_over_a_feed_update(library, export):
+    when, rating, tags = library.execute(
+        "SELECT watched_date, rating, tags FROM diary_entries WHERE tmdb_id = 694 ORDER BY watched_date LIMIT 1"
+    ).fetchone()
+    item = watch_item(694, "Shining", watched=str(when), rating="1")
+    sync_feed(username="someone", xml=feed(item))
+    enrich_all(client=FakeClient())
+    sql = "SELECT rating, tags FROM diary_entries WHERE tmdb_id = 694 AND watched_date = ?"
+    assert library.execute(sql, [when]).fetchall() == [(1, tags)]
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute(sql, [when]).fetchall() == [(rating, tags)]
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+
+
+def test_upgrade_recovers_legacy_rss_viewings_once(library):
+    item = watch_item(393, "Solaris", watched="2026-09-20", rating="4")
+    sync_feed(username="someone", xml=feed(item))
+    library.execute("DROP TABLE staging_rss")
+    library.execute("DELETE FROM sync_state WHERE key IN ('rss_staging_initialised', 'schema_fingerprint')")
+    db.init_schema(library)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT rating FROM diary_entries WHERE tmdb_id = 393").fetchall() == [(4,)]
+
+
+def test_watchlist_removal_when_film_disappears(library, export):
+    from export_fixture import FILM_HEADER
+
+    (export / "watchlist.csv").write_text(FILM_HEADER, encoding="utf-8")
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT on_watchlist FROM films WHERE tmdb_id = 393").fetchone() == (False,)
+
+
+def test_rss_batch_rolls_back_on_failure(library, monkeypatch):
+    def fail(_):
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(sync, "apply_film_state", fail)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        sync_feed(username="someone", xml=feed(watch_item(393, "Solaris")))
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+    assert library.execute("SELECT count(*) FROM diary_entries WHERE tmdb_id = 393").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("corrected", [False, True], ids=["deleted", "date-corrected"])
+def test_newer_diary_replaces_old_feed_history(library, export, corrected):
+    item = watch_item(393, "Solaris", watched="2026-09-14", rating="2")
+    sync_feed(username="someone", xml=feed(item))
+    if corrected:
+        sync_feed(username="someone", xml=feed(item.replace("2026-09-14", "2026-09-13")))
+    with (export / "diary.csv").open("a", encoding="utf-8", newline="\r\n") as diary:
+        if corrected:
+            diary.write("2026-09-15,Solaris,1972,https://boxd.it/corrected,5,,,2026-09-13\n")
+        diary.write("2026-09-17,Alien,1979,https://boxd.it/later,4,Yes,,2026-09-16\n")
+    ingest_export(export)
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        rows = library.execute("SELECT watched_date::VARCHAR, rating FROM diary_entries WHERE tmdb_id = 393")
+        assert rows.fetchall() == ([("2026-09-13", 5)] if corrected else [])
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+
+
+def test_retained_feed_rating_cannot_replace_export_rating(library, export):
+    item = watch_item(GODFATHER_TMDB, "Godfather", watched="", rating="2", published="")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT my_rating FROM films WHERE tmdb_id = 238").fetchone() == (5,)
+    assert library.execute("SELECT rating FROM diary_entries WHERE tmdb_id = 238").fetchall() == [(2,)]
+
+
+def test_authoritative_export_can_remove_even_the_last_feed_item(library, export):
+    from projectsummer.core.plugins.library import ingest
+
+    sync_feed(username="someone", xml=feed(watch_item(393, "Solaris", watched="", published="")))
+    ingest(export, replace_rss=True)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT count(*) FROM diary_entries WHERE tmdb_id = 393").fetchone() == (0,)
+    assert library.execute("SELECT watched, my_rating FROM films WHERE tmdb_id = 393").fetchone() == (False, None)
+
+
+def test_replace_rss_refuses_a_partial_export_and_rolls_back_bad_input(library, tmp_path, export, monkeypatch):
+    from projectsummer.core.ingest import MalformedExportError
+
+    sync_feed(username="someone", xml=feed(watch_item(393, "Solaris")))
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "watchlist.csv").write_bytes((export / "watchlist.csv").read_bytes())
+    with pytest.raises(MalformedExportError, match="diary.csv"):
+        ingest_export(partial, replace_rss=True)
+
+    def fail_after_diary(*args):
+        raise MalformedExportError("interrupted after reading diary")
+
+    monkeypatch.setattr("projectsummer.core.ingest._ingest_profile", fail_after_diary)
+    with pytest.raises(MalformedExportError):
+        ingest_export(export, replace_rss=True)
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+
+def test_feed_logged_after_export_survives_even_for_a_backdated_watch(library, export):
+    item = watch_item(393, "Solaris", watched="2020-01-01", rating="4")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT watched_date::VARCHAR FROM diary_entries WHERE tmdb_id = 393").fetchall() == [
+        ("2020-01-01",)
+    ]
+
+
+def test_unresolved_export_preserves_feed_until_the_viewing_matches(library, export):
+    item = watch_item(NEW_FILM_TMDB, "Newcomer", watched="2026-09-14", rating="2")
+    sync_feed(username="someone", xml=feed(item), client=FakeClient())
+    uri = "https://boxd.it/newfilm"
+    with (export / "watched.csv").open("a", encoding="utf-8", newline="\r\n") as films:
+        films.write(f"2026-09-15,Newcomer,1999,{uri}\n")
+    with (export / "diary.csv").open("a", encoding="utf-8", newline="\r\n") as diary:
+        diary.write("2026-09-15,Newcomer,1999,https://boxd.it/newlog,4,,,2026-09-14\n")
+    ingest_export(export)
+
+    def viewings():
+        return library.execute(
+            "SELECT watched_date::VARCHAR, rating FROM diary_entries WHERE tmdb_id = ?", [NEW_FILM_TMDB]
+        ).fetchall()
+
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        assert viewings() == [("2026-09-14", 2)]
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+    remember(Identity(letterboxd_uri=uri, slug="newcomer", tmdb_id=NEW_FILM_TMDB))
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        assert viewings() == [("2026-09-14", 4)]
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+
+
+def test_import_without_diary_does_not_retire_feed_against_previous_diary(library, export, tmp_path):
+    item = watch_item(SHINING_TMDB, "Shining", watched="2024-01-10", rating="2",
+                      published="Thu, 11 Jan 2024 12:00:00 +0000")
+    sync_feed(username="someone", xml=feed(item))
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "watched.csv").write_bytes((export / "watched.csv").read_bytes())
+    ingest_export(partial)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+    assert library.execute(
+        "SELECT rating FROM diary_entries WHERE tmdb_id = 694 AND watched_date = '2024-01-10'"
+    ).fetchall() == [(2,)]
+
+
+def test_only_likes_synced_after_import_can_override_export(library, export):
+    item = watch_item(GODFATHER_TMDB, "Godfather", watched="", published="", like="Yes")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT liked FROM films WHERE tmdb_id = 238").fetchone() == (False,)
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+    sync_feed(username="someone", xml=feed(item))
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT liked FROM films WHERE tmdb_id = 238").fetchone() == (True,)

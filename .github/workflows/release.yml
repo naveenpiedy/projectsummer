@@ -1,0 +1,38 @@
+name: release
+
+# Publishing a GitHub release puts that version on PyPI as projectsummer.
+# PyPI's trusted publishing vouches for this workflow, so no token is stored:
+# the project on pypi.org names this repository, this file and the "pypi"
+# environment as its publisher.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    if: vars.PYPI_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write  # what trusted publishing signs in with
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      # A release tagged v0.2.0 must publish 0.2.0, not whatever
+      # pyproject.toml happened to say.
+      - name: Check the tag matches the version
+        run: |
+          version="$(uv version --short)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The release is tagged $GITHUB_REF_NAME but pyproject.toml says $version." >&2
+            exit 1
+          fi
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run pytest
+      - run: uv build
+      - run: uv publish --trusted-publishing always

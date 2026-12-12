@@ -152,7 +152,9 @@ def trends(
                    count(*) FILTER (WHERE rewatch)      AS rewatches,
                    count(rating)                        AS rated,
                    round(avg(rating), 2)                AS average_rating,
-                   round(coalesce(sum(runtime), 0) / 60, 1) AS hours
+                   -- Round to six-minute units before division. DuckDB 2.0
+                   -- otherwise rounds 537 minutes down to 8.9 hours.
+                   ((coalesce(sum(runtime), 0) + 3) // 6) / 10.0 AS hours
             FROM ({viewings})
             GROUP BY period
             """,

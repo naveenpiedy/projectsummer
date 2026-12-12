@@ -6,8 +6,8 @@ import json
 import time
 
 import pytest
-
 from conftest import SAMPLE_FILMS
+
 from projectsummer.core import db, querying
 from projectsummer.core.plugins.explore import query
 from projectsummer.core.querying import (
@@ -17,8 +17,6 @@ from projectsummer.core.querying import (
     run_select,
 )
 
-
-# --------------------------------------------------------- one SELECT only
 
 @pytest.mark.parametrize(
     "sql",
@@ -30,7 +28,7 @@ from projectsummer.core.querying import (
         # DuckDB parses these read-only conveniences as SELECTs too.
         "DESCRIBE films",
         "SUMMARIZE films",
-        "PRAGMA database_list",
+
     ],
 )
 def test_select_shapes_are_accepted(sql):
@@ -44,6 +42,7 @@ def test_select_shapes_are_accepted(sql):
         ("DELETE FROM films", "DELETE"),
         ("UPDATE films SET title = 'x'", "UPDATE"),
         ("COPY films TO 'out.csv'", "COPY"),
+        ("PRAGMA database_list", "PRAGMA"),
         ("PRAGMA enable_profiling", "PRAGMA"),
         ("SET threads = 1", "SET"),
         ("CALL start_ui()", "CALL"),

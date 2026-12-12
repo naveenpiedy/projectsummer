@@ -234,14 +234,15 @@ def store_entry(entry: Entry) -> str:
     """
     conn = db.get_connection()
     existing = db.query(
-        "SELECT entry_id, rating, review FROM diary_entries "
-        "WHERE tmdb_id = ? AND watched_date IS NOT DISTINCT FROM ?",
+        "SELECT entry_id, rating, review, rewatch FROM diary_entries "
+        "WHERE tmdb_id = ? AND watched_date IS NOT DISTINCT FROM ? ORDER BY entry_id LIMIT 1",
         [entry.tmdb_id, entry.watched_date],
     )
 
     if existing:
         row = existing[0]
-        if row["rating"] == entry.rating and (row["review"] or None) == entry.review:
+        review = entry.review if entry.is_review and entry.review else row["review"]
+        if (row["rating"], row["rewatch"], row["review"]) == (entry.rating, entry.rewatch, review):
             return "unchanged"
         conn.execute(
             """
@@ -362,17 +363,22 @@ def sync_feed(
 
     counts = {"added": 0, "updated": 0, "unchanged": 0}
     available = known_film_ids([e.tmdb_id for e in entries])
-    for entry in progress.track(entries, "Reading your feed"):
-        if entry.tmdb_id not in available:
-            continue  # TMDB has no record of it; nothing to attach to
-        counts[store_entry(entry)] += 1
-        apply_film_state(entry)
-
-    # Deliberately NOT apply_user_state(): that overlays the staging tables,
-    # which hold the last export. The feed is newer than any export, so
-    # re-applying staging here would undo what we just learned -- unmarking a
-    # film watched, or dropping a like made since the export was taken.
-    _record_sync(who)
+    conn = db.get_connection()
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        # RSS usually arrives newest first. Apply the latest rating last.
+        ordered = sorted(reversed(entries), key=_chronology)
+        for entry in progress.track(ordered, "Reading your feed"):
+            if entry.tmdb_id not in available:
+                continue
+            _remember(entry)
+            counts[store_entry(entry)] += 1
+            apply_film_state(entry)
+        _record_sync(who)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
     return SyncResult(
         username=who,
@@ -382,6 +388,28 @@ def sync_feed(
         updated_entries=counts["updated"],
         already_known=counts["unchanged"],
         new_people=new_people,
+    )
+
+
+def _chronology(entry: Entry) -> tuple[date, date]:
+    return entry.logged_date or entry.watched_date or date.min, entry.watched_date or date.min
+
+
+def _remember(entry: Entry) -> None:
+    """Keep the RSS contribution separate so re-enrichment can replay it."""
+    db.get_connection().execute(
+        """
+        INSERT INTO staging_rss
+            (viewing_key, tmdb_id, watched_date, logged_date, rating, rewatch, liked, review, link)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (viewing_key) DO UPDATE SET
+            rating = excluded.rating, rewatch = excluded.rewatch,
+            liked = excluded.liked, review = coalesce(excluded.review, staging_rss.review),
+            link = excluded.link, logged_date = excluded.logged_date, before_import = FALSE
+        """,
+        [f"{entry.tmdb_id}/{entry.watched_date}", entry.tmdb_id, entry.watched_date,
+         entry.logged_date, entry.rating, entry.rewatch, entry.liked,
+         entry.review if entry.is_review else None, entry.link],
     )
 
 

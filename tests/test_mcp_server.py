@@ -19,10 +19,10 @@ import pytest
 
 pytest.importorskip("fastmcp")
 
+from conftest import SAMPLE_FILMS
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
-from conftest import SAMPLE_FILMS
 from projectsummer.core import db, registry
 from projectsummer.core.ingest import ingest_export
 from projectsummer.core.results import Result
@@ -86,6 +86,7 @@ async def _call(server, name, arguments=None):
 #: Every plugin a client can call, found by search or listed.
 EXPOSED = [
     "describe_schema",
+    "doctor",
     "list_builder",
     "list_overlap",
     "lists",
@@ -479,3 +480,18 @@ def test_read_only_mode_leaves_out_the_prompt_that_writes(library, output_dir):
     offered = run(_prompts(serve(library, output_dir, read_only=True)))
     assert "catch_up" not in offered
     assert "taste_profile" in offered
+
+
+def test_doctor_can_check_a_missing_library_offline(tmp_path):
+    path = tmp_path / "missing.duckdb"
+    server = build_server(path, read_only=True)
+    result = run(_call(server, "call_tool", {"name": "doctor", "arguments": {}}))
+    assert not result.is_error and "No library" in _text(result)
+    assert not path.exists()
+
+
+def test_default_output_is_beside_selected_library(library):
+    server = build_server(library)
+    result = run(_call(server, "list_builder", {"output": "beside.csv", "genre": ["Horror"]}))
+    assert not result.is_error, _text(result)
+    assert (library.parent / "output" / "beside.csv").is_file()

@@ -14,13 +14,12 @@ from projectsummer import config
 
 
 @pytest.fixture(autouse=True)
-def fresh_env(monkeypatch):
+def fresh_env(monkeypatch, isolated_settings):
     """Forget any .env already loaded, and keep tests off the real one."""
     monkeypatch.setattr(config, "_env_loaded", False)
     for name in (config.TMDB_TOKEN_ENV, config.USERNAME_ENV, config.DB_PATH_ENV):
         monkeypatch.delenv(name, raising=False)
     yield
-    monkeypatch.setattr(config, "_env_loaded", False)
 
 
 # ------------------------------------------------------------------ loading
@@ -90,3 +89,11 @@ def test_database_path_honours_an_override(tmp_path, monkeypatch):
 def test_database_path_defaults_under_the_app_directory(monkeypatch):
     monkeypatch.delenv(config.DB_PATH_ENV, raising=False)
     assert config.db_path().parent.name == config.APP_NAME
+
+
+def test_fallback_to_user_settings_and_output_beside_database(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    config.data_dir().mkdir()
+    (config.data_dir() / ".env").write_text("TMDB_API_KEY=fallback", encoding="utf-8")
+    assert config.tmdb_token() == "fallback"
+    assert config.output_dir(tmp_path / "other" / "films.db") == tmp_path / "other" / "output"

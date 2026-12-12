@@ -10,7 +10,6 @@ another script, and a film with no known release year.
 from __future__ import annotations
 
 import csv
-import io
 import json
 from pathlib import Path
 

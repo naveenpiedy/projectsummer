@@ -180,7 +180,7 @@ def _bracket(entrants: list[T]) -> _Game:
     while True:
         losers = []
         winners = []
-        for left, right in zip(playing[0::2], playing[1::2]):
+        for left, right in zip(playing[0::2], playing[1::2], strict=False):
             left_won = yield left, right, name
             winners.append(left if left_won else right)
             losers.append(right if left_won else left)

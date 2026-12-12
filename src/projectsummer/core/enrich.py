@@ -27,9 +27,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-import requests
-
 import duckdb
+import requests
 
 from projectsummer.core import credits as film_credits
 from projectsummer.core import db, progress
@@ -103,6 +102,11 @@ class TMDBClient:
         """Hold every request, from every thread, for `seconds`."""
         with self._pause_lock:
             self._resume_at = max(self._resume_at, time.monotonic() + seconds)
+
+    def check_token(self) -> None:
+        """Check authentication without fetching personal data or updating the library."""
+        if not (self._get("/authentication", max_retries=1) or {}).get("success"):
+            raise ValueError("TMDB did not confirm authentication.")
 
     def fetch_movie(self, tmdb_id: int, max_retries: int = 3) -> dict[str, Any] | None:
         """Fetch one film, or None if TMDB does not have it."""
@@ -685,6 +689,19 @@ def apply_user_state() -> int:
     to the same film and the states have to be combined rather than one of
     them winning arbitrarily.
     """
+    # A film removed from the watchlist can disappear from every source.
+    # Clear only export-backed state. Metadata and RSS history survive.
+    db.get_connection().execute(
+        """
+        UPDATE films SET on_watchlist = FALSE, watchlist_added_on = NULL
+        WHERE on_watchlist AND letterboxd_uri IS NOT NULL
+          AND EXISTS (SELECT 1 FROM sync_state WHERE key = 'watchlist_imported')
+          AND NOT EXISTS (
+              SELECT 1 FROM staging_films s JOIN film_identity i USING (letterboxd_uri)
+              WHERE i.tmdb_id = films.tmdb_id
+          )
+        """
+    )
     db.get_connection().execute(
         """
         WITH state AS (
@@ -767,7 +784,67 @@ def rebuild_diary() -> DiaryRebuild:
 
     total = db.query("SELECT count(*) AS n FROM staging_diary")[0]["n"]
     matched = db.query("SELECT count(*) AS n FROM diary_entries")[0]["n"]
-    return DiaryRebuild(diary_entries=matched, unmatched=total - matched)
+    _restore_feed(conn)
+    count = conn.execute("SELECT count(*) FROM diary_entries").fetchone()[0]
+    return DiaryRebuild(diary_entries=count, unmatched=total - matched)
+
+
+def _restore_feed(conn: duckdb.DuckDBPyConnection) -> None:
+    """Reconcile RSS after building the export-only diary, before overlaying the feed."""
+    # An export can correct or delete an old log. If a row on the same
+    # viewing date is still unmatched, keep the feed evidence until the
+    # next rebuild. An exact film/date match always settles the question.
+    conn.execute("""
+        WITH unmatched AS (
+            SELECT s.watched_date FROM staging_diary s
+            ANTI JOIN diary_entries d ON d.letterboxd_uri = s.entry_uri
+        )
+        DELETE FROM staging_rss r
+        WHERE r.before_import AND (
+            EXISTS (
+                SELECT 1 FROM diary_entries d WHERE d.tmdb_id = r.tmdb_id
+                  AND d.watched_date IS NOT DISTINCT FROM r.watched_date
+            )
+            OR (
+                r.logged_date <= (SELECT max(logged_date) FROM staging_diary)
+                AND NOT EXISTS (
+                    SELECT 1 FROM unmatched u
+                    WHERE u.watched_date IS NOT DISTINCT FROM r.watched_date
+                )
+            )
+        )
+    """)
+    # Retain the export's tags, URI and logging date on overlapping viewings.
+    conn.execute("""
+        UPDATE diary_entries d SET rating = r.rating, rewatch = r.rewatch,
+            review = coalesce(r.review, d.review)
+        FROM staging_rss r
+        WHERE d.entry_id = (
+            SELECT min(e.entry_id) FROM diary_entries e WHERE e.tmdb_id = r.tmdb_id
+              AND e.watched_date IS NOT DISTINCT FROM r.watched_date
+        )
+    """)
+    conn.execute("""
+        INSERT INTO diary_entries (tmdb_id, watched_date, logged_date, rating, rewatch, review, letterboxd_uri)
+        SELECT tmdb_id, watched_date, logged_date, rating, rewatch, review, link
+        FROM staging_rss r WHERE NOT EXISTS (
+            SELECT 1 FROM diary_entries d WHERE d.tmdb_id = r.tmdb_id
+              AND d.watched_date IS NOT DISTINCT FROM r.watched_date
+        )
+    """)
+    conn.execute("""
+        UPDATE films f SET watched = TRUE, liked = f.liked OR r.liked,
+            my_rating = coalesce(r.new_rating, f.my_rating, r.old_rating)
+        FROM (
+            SELECT tmdb_id,
+                coalesce(bool_or(liked) FILTER (WHERE NOT before_import), FALSE) AS liked,
+                first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)
+                    FILTER (WHERE rating IS NOT NULL AND NOT before_import) AS new_rating,
+                first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)
+                    FILTER (WHERE rating IS NOT NULL AND before_import) AS old_rating
+            FROM staging_rss GROUP BY tmdb_id
+        ) r WHERE r.tmdb_id = f.tmdb_id
+    """)
 
 
 # ------------------------------------------------------------------ driver
@@ -849,10 +926,18 @@ def enrich_all(
     mark_not_on_tmdb(missing)
 
     progress.note("Applying your viewing data")
-    link_list_entries()
-    watched_or_listed = apply_user_state()
-    progress.note("Rebuilding diary entries")
-    diary = rebuild_diary()
+    conn = db.get_connection()
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        link_list_entries()
+        apply_user_state()
+        progress.note("Rebuilding diary entries")
+        diary = rebuild_diary()
+        watched_or_listed = conn.execute("SELECT count(*) FROM films WHERE watched OR on_watchlist").fetchone()[0]
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
     people = fetch_people(client, limit=limit)
 

@@ -50,10 +50,10 @@ from typing import Annotated, Any
 import typer
 
 from projectsummer import config
-from projectsummer.prompts import PROMPTS
 from projectsummer.core import db, registry
 from projectsummer.core.errors import DatabaseBusyError, LetterboxdError, NoDatabaseError
 from projectsummer.core.registry import Plugin
+from projectsummer.prompts import PROMPTS
 
 try:
     from fastmcp import FastMCP
@@ -137,6 +137,11 @@ def as_tool(item: Plugin, database: Path, output_dir: Path) -> Tool:
             for name in path_parameters:
                 if arguments.get(name) is not None:
                     arguments[name] = confine_path(Path(arguments[name]), output_dir)
+            if item.name == "doctor":
+                # Diagnostics own a read-only session so a missing file can be reported.
+                from projectsummer.core.doctor import diagnose
+
+                return diagnose(database, output=output_dir)
             if not database.exists():
                 # A read-write session would quietly create an empty database
                 # here, which is never what a write tool was asked to do.
@@ -296,7 +301,7 @@ def build_server(
         raise RuntimeError(_MISSING_EXTRA)
 
     database = Path(database) if database is not None else config.db_path()
-    output_dir = Path(output_dir) if output_dir is not None else config.output_dir()
+    output_dir = Path(output_dir) if output_dir is not None else config.output_dir(database)
     read_only = config.mcp_read_only() if read_only is None else read_only
     plugins = registry.discover() if plugins is None else plugins
 

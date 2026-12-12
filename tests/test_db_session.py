@@ -69,7 +69,7 @@ def test_the_lock_is_released_when_the_session_ends(library):
 def test_the_session_closes_even_when_the_work_fails(library):
     with pytest.raises(ZeroDivisionError):
         with db.session(library) as conn:
-            1 / 0
+            raise ZeroDivisionError
 
     with pytest.raises(duckdb.ConnectionException):
         conn.execute("SELECT 1")
@@ -243,11 +243,8 @@ def test_a_writable_session_can_refuse_external_access(library, tmp_path):
 
 # ------------------------------------------------- surviving a killed process
 #
-# DuckDB 1.5 cannot replay a `COMMENT ON COLUMN` from its write-ahead log. A
-# process killed before closing -- Ctrl+C, or a chat client restarting its MCP
-# server -- used to leave a hundred of them there, because every read-write
-# open re-applied schema.sql, and the library then refused to open at all.
-# That happened to a real library; these tests reproduce it with a subprocess.
+# An interrupted schema refresh once left a library with an unreadable log.
+# Kill a subprocess to check what reaches disk without a clean shutdown.
 
 def _killed_mid_session(path, setup=""):
     """Run a child that opens a read-write session and dies without closing."""
@@ -305,20 +302,12 @@ def test_schema_sql_is_only_reapplied_when_it_changes(library):
         assert db.query("SELECT comment FROM duckdb_tables() WHERE table_name = 'films'")[0]["comment"]
 
 
-def test_an_unreplayable_log_is_explained_with_how_to_recover(library):
-    child = (
-        "import duckdb, os\n"
-        f"c = duckdb.connect(r'{library}')\n"
-        "c.execute(\"COMMENT ON COLUMN films.title IS 'left in the log'\")\n"
-        "os._exit(0)\n"
-    )
-    subprocess.run([sys.executable, "-c", child], check=True)
-    try:
-        duckdb.connect(str(library)).close()
-        pytest.skip("this DuckDB replays column comments; the bug these tests guard against is fixed")
-    except duckdb.Error:
-        pass
+def test_an_unreplayable_log_is_explained_with_how_to_recover(library, monkeypatch):
+    # Simulate a legacy log because current DuckDB can replay column comments.
+    def fail_replay(*args, **kwargs):
+        raise duckdb.Error("Failure while replaying WAL file")
 
+    monkeypatch.setattr(duckdb, "connect", fail_replay)
     for read_only in (False, True):
         with pytest.raises(DatabaseRecoveryError) as error:
             with db.session(library, read_only=read_only):

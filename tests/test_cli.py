@@ -537,7 +537,9 @@ def _render_progress(*, terminal: bool, count: int = 5) -> str:
     return buffer.getvalue()
 
 
-def test_progress_is_drawn_on_a_terminal():
+def test_progress_is_drawn_on_a_terminal(monkeypatch):
+    # Rich suppresses live redraws under TERM=dumb even with force_terminal.
+    monkeypatch.setenv("TERM", "xterm")
     output = _render_progress(terminal=True)
     assert "Doing the thing" in output
     assert "5/5" in output
@@ -569,3 +571,55 @@ def test_the_reporter_is_removed_after_a_command_fails(app, empty_conn):
     result = runner.invoke(app, ["random-watchlist-pick"])
     assert result.exit_code == 1
     assert progress_api.current_reporter() is None
+
+
+def test_version_and_doctor_do_not_create_a_database(app, tmp_path, monkeypatch):
+    path = tmp_path / "missing.duckdb"
+    monkeypatch.setenv("TMDB_API_KEY", "example-private")
+    result = runner.invoke(app, ["--db", str(path), "doctor", "--json"])
+    assert result.exit_code == 0
+    assert "example-private" not in result.output
+    assert any(c["area"] == "library" for c in json.loads(result.stdout)["checks"])
+    assert runner.invoke(app, ["--db", str(path), "--version"]).exit_code == 0
+    assert not path.exists()
+
+
+def test_doctor_online_redacts_credentials_on_failure(app, tmp_path, monkeypatch):
+    import requests
+
+    def reject(*args, **kwargs):
+        raise requests.HTTPError("private-credential")
+
+    monkeypatch.setenv("TMDB_API_KEY", "private-credential")
+    monkeypatch.setattr(requests.Session, "get", reject)
+    result = runner.invoke(app, ["--db", str(tmp_path / "missing"), "doctor", "--online", "--json"])
+    assert result.exit_code == 1
+    assert "private-credential" not in result.output
+    assert any(c["status"] == "fail" for c in json.loads(result.stdout)["checks"])
+
+
+def test_doctor_does_not_bootstrap_an_old_schema(app, tmp_path):
+    import duckdb
+
+    path = tmp_path / "old.duckdb"
+    with duckdb.connect(str(path)) as conn:
+        conn.execute("CREATE TABLE legacy (id INTEGER)")
+    result = runner.invoke(app, ["--db", str(path), "doctor", "--json"])
+    assert result.exit_code == 1
+    assert any(c["area"] == "library" and c["status"] == "fail" for c in json.loads(result.stdout)["checks"])
+    with duckdb.connect(str(path), read_only=True) as conn:
+        assert conn.execute("SHOW TABLES").fetchall() == [("legacy",)]
+
+
+@pytest.mark.parametrize("title", ["千と千尋の神隠し", "霸王别姬", "살인의 추억"])
+def test_wide_titles_fit_when_terminal_has_room(monkeypatch, title):
+    import io
+
+    from rich.console import Console
+
+    from projectsummer import cli
+
+    buffer = io.StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=buffer, width=100))
+    cli._render_rows([{"title": title, "year": 2001}])
+    assert title in buffer.getvalue()

@@ -14,7 +14,7 @@ from the other.
 
 ## Install
 
-Needs Python 3.11.5+.
+Needs Python 3.11.5+ and DuckDB 2.0.1 or later in the 2.x series.
 
 ```bash
 git clone https://github.com/naveenpiedy/projectsummer
@@ -31,6 +31,12 @@ You also need a free [TMDB](https://www.themoviedb.org/) API token — the long
 `.env.example` to `.env` and put it there.
 
 ## Getting started
+
+Run `summer doctor` for an offline setup check. `summer doctor --online`
+also verifies the TMDB token. Summer reads the closest `.env` above the
+working directory, falling back to one in the per-user data folder.
+Existing environment variables take precedence.
+
 
 Download your data from Letterboxd (Settings → Data → Export Your Data), then
 point Project Summer at the `.zip`. There is no need to unzip it.

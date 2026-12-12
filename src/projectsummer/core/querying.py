@@ -171,7 +171,7 @@ def run_select(
     size = 0
     too_large = False
     for row in raw[:max_rows]:
-        cells = {name: to_cell(value) for name, value in zip(names, row)}
+        cells = {name: to_cell(value) for name, value in zip(names, row, strict=False)}
         size += len(json.dumps(cells, default=str, ensure_ascii=False))
         if rows and size > MAX_RESULT_CHARS:
             too_large = True
@@ -181,7 +181,7 @@ def run_select(
     return QueryResult(
         columns=[
             QueryColumn(name=name, type=str(column[1]))
-            for name, column in zip(names, description)
+            for name, column in zip(names, description, strict=False)
         ],
         rows=rows,
         row_count=len(rows),

@@ -1,0 +1,24 @@
+# Weekly pull requests to keep dependencies current. CI runs on each one, so
+# an update that breaks something shows up before it is merged.
+version: 2
+updates:
+  # Python packages, from pyproject.toml and uv.lock.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    # One pull request for all minor and patch updates, rather than one per
+    # package; major versions still come one at a time, to be read first.
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  # The actions the CI workflow uses.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

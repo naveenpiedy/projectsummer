@@ -155,7 +155,7 @@ def check_names_exist(filters: ListFilters) -> None:
         for name in names:
             found = db.query(
                 f"SELECT 1 FROM films WHERE list_contains("
-                f"list_transform({column}, x -> lower(x)), lower(?)) LIMIT 1",
+                f"list_transform({column}, lambda x: lower(x)), lower(?)) LIMIT 1",
                 [name],
             )
             if found:
@@ -210,7 +210,7 @@ def build_from_filters(filters: ListFilters) -> BuiltList:
         column = NAME_COLUMNS[kind]
         for name in names:
             conditions.append(
-                f"list_contains(list_transform(f.{column}, x -> lower(x)), lower(?))"
+                f"list_contains(list_transform(f.{column}, lambda x: lower(x)), lower(?))"
             )
             params.append(name)
 
@@ -390,7 +390,7 @@ def write_import_files(films: list[dict[str, Any]], output: Path) -> list[Path]:
             for index in range(1, len(chunks) + 1)
         ]
 
-    for path, lines in zip(paths, chunks):
+    for path, lines in zip(paths, chunks, strict=False):
         with path.open("w", encoding="utf-8", newline="") as handle:
             handle.write(header)
             handle.writelines(lines)

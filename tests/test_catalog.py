@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import pytest
-
 from conftest import SAMPLE_FILMS
+
 from projectsummer.core import catalog, db
 from projectsummer.core.catalog import InvalidArgumentError
 from projectsummer.core.errors import NoResultError
 from projectsummer.core.plugins.explore import describe_schema
-
 
 # ------------------------------------------------------------------- tables
 

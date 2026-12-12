@@ -24,17 +24,20 @@ holds the lock only while a tool call is actually running.
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
 
 from projectsummer import config
+from projectsummer.core import migrations
 from projectsummer.core.errors import (
     DatabaseBusyError,
     DatabaseRecoveryError,
@@ -43,16 +46,7 @@ from projectsummer.core.errors import (
     NoDatabaseError,
 )
 
-#: Bumped whenever schema.sql changes in a way an existing database cannot
-#: simply absorb. The DDL is all CREATE ... IF NOT EXISTS, so an existing
-#: table is left exactly as it is -- a changed column would otherwise be
-#: silently ignored, and the next statement referencing it would fail with an
-#: incomprehensible binder error.
-#:
-#: 1: initial schema.
-#: 2: staging tables + film_identity added; foreign keys removed (DuckDB
-#:    rejects LIST-column updates on referenced rows inside a transaction).
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = str(migrations.latest())
 
 
 class SchemaVersionError(LetterboxdError):
@@ -106,46 +100,83 @@ _session_lock = threading.Lock()
 
 
 def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
-    """Create every table, index and view, if schema.sql has changed since last time.
+    """Bring a library's schema up to date: migrations, then schema.sql.
 
-    Safe to call on every open. It records a fingerprint of schema.sql and
-    only re-applies the file when that fingerprint differs -- a new database,
-    or an upgrade that brings new tables or descriptions -- so an everyday
-    open writes nothing at all.
+    A new library is made straight from schema.sql. An existing one first
+    has every migration it lacks applied, in order, each in its own
+    transaction; then schema.sql is re-applied, for new tables, views and
+    descriptions, but only if it has changed since last time. So an
+    everyday open, with nothing new, writes nothing at all.
 
-    That matters because of a DuckDB 1.5 bug. A `COMMENT ON COLUMN` left in
-    the write-ahead log cannot be replayed: if a process is killed before
-    closing -- Ctrl+C on a command, a chat client restarting its MCP server --
-    the database refuses to open until the log is moved aside. Re-applying
-    schema.sql on every open put a hundred such statements in the log every
-    time. Now they are written only when something changed, and checkpointed
-    into the main file straight away.
+    That matters because of a DuckDB 1.5 bug, since fixed in 2.0: a
+    `COMMENT ON COLUMN` left in the write-ahead log could not be replayed,
+    and a process killed before closing left a library that would not open.
+    Schema changes are still written only when there is something to change,
+    and checkpointed into the main file straight away.
 
     Raises:
-        SchemaVersionError: If the database was built by a different version
-            of this schema. There is no migration tooling yet, and applying
-            the current DDL over an older layout would half-work: new tables
-            would appear while changed ones stayed as they were.
+        SchemaVersionError: If the library was made by a newer Summer, or
+            predates version tracking.
+        MigrationError: If a migration fails. It is rolled back, and the
+            library is left at the version it had before.
     """
     existing = schema_version(conn)
-    if existing is not None:
-        _require_current_version(existing)
-
     text = _SCHEMA_SQL.read_text(encoding="utf-8")
     fingerprint = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    if existing is not None and _recorded_fingerprint(conn) == fingerprint:
+
+    if existing is None:
+        _apply_schema_sql(conn, text, fingerprint)
         return
 
-    conn.execute(text)
-    conn.execute(
-        """
-        INSERT INTO sync_state (key, value) VALUES
-            ('schema_version', ?), ('schema_fingerprint', ?)
-        ON CONFLICT (key) DO UPDATE SET value = excluded.value,
-                                        updated_at = now()
-        """,
-        [SCHEMA_VERSION, fingerprint],
-    )
+    current = _version_number(existing)
+    if current > migrations.latest():
+        raise SchemaVersionError(_too_new(current))
+    for migration in migrations.pending(current):
+        _apply_migration(conn, migration)
+
+    if current < migrations.latest() or _recorded_fingerprint(conn) != fingerprint:
+        _apply_schema_sql(conn, text, fingerprint)
+
+
+class MigrationError(LetterboxdError):
+    """A migration failed, and was rolled back."""
+
+
+def _apply_migration(conn: duckdb.DuckDBPyConnection, migration: migrations.Migration) -> None:
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        for statement in migration.statements:
+            conn.execute(statement)
+        _record_version(conn, migration.version)
+        conn.execute("COMMIT")
+    except BaseException as error:
+        conn.execute("ROLLBACK")
+        if not isinstance(error, duckdb.Error):
+            raise
+        raise MigrationError(
+            f"Upgrading the library to schema version {migration.version} "
+            f"({migration.description}) failed, and was undone: the library is "
+            f"as it was. This is a bug in Summer; please report it with this "
+            f"message. ({str(error).splitlines()[0]})"
+        ) from error
+
+
+def _apply_schema_sql(conn: duckdb.DuckDBPyConnection, text: str, fingerprint: str) -> None:
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        conn.execute(text)
+        _record_version(conn, migrations.latest())
+        conn.execute(
+            """
+            INSERT INTO sync_state (key, value) VALUES ('schema_fingerprint', ?)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()
+            """,
+            [fingerprint],
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     try:
         conn.execute("CHECKPOINT")
     except duckdb.Error:
@@ -155,6 +186,16 @@ def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
         pass
 
 
+def _record_version(conn: duckdb.DuckDBPyConnection, version: int) -> None:
+    conn.execute(
+        """
+        INSERT INTO sync_state (key, value) VALUES ('schema_version', ?)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()
+        """,
+        [str(version)],
+    )
+
+
 def _recorded_fingerprint(conn: duckdb.DuckDBPyConnection) -> str | None:
     row = conn.execute(
         "SELECT value FROM sync_state WHERE key = 'schema_fingerprint'"
@@ -162,13 +203,36 @@ def _recorded_fingerprint(conn: duckdb.DuckDBPyConnection) -> str | None:
     return row[0] if row else None
 
 
-def _require_current_version(existing: str) -> None:
-    if existing != SCHEMA_VERSION:
+def _version_number(existing: str) -> int:
+    """The recorded version as a number, refusing a library summer cannot upgrade."""
+    if not existing.isdigit() or int(existing) < migrations.BASELINE:
         raise SchemaVersionError(
-            f"This database uses schema version {existing}, but this version "
-            f"of the tool expects {SCHEMA_VERSION}. There is no automatic "
-            f"migration yet. Re-create it by deleting the file and running "
-            f"ingestion again, or point LETTERBOXD_DB at a different path."
+            f"This library has schema version {existing}. Summer supports versions "
+            f"{migrations.BASELINE} through {migrations.latest()}. Do not delete the original. "
+            "Run summer --db NEW_PATH setup EXPORT.zip to build a separate library."
+        )
+    return int(existing)
+
+
+def _too_new(current: int) -> str:
+    return (
+        f"This library has schema version {current}, made by a newer Summer than "
+        f"this one (which knows up to {migrations.latest()}). Update summer -- "
+        f"git pull in its checkout -- and try again."
+    )
+
+
+def _require_current_version(existing: str) -> None:
+    """For a read-only open, which cannot upgrade: refuse anything not current."""
+    current = _version_number(existing)
+    if current > migrations.latest():
+        raise SchemaVersionError(_too_new(current))
+    if current < migrations.latest():
+        raise SchemaVersionError(
+            f"This library has schema version {current} and needs upgrading to "
+            f"{migrations.latest()}, which a read-only connection cannot do. Run "
+            f"summer overview, or restart the MCP server, "
+            f"and it is upgraded on the way."
         )
 
 
@@ -472,4 +536,46 @@ def query(sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
         if cursor.description is None:
             return []
         columns = [d[0] for d in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return [dict(zip(columns, row, strict=False)) for row in cursor.fetchall()]
+
+
+# ------------------------------------------------------------------ bulk writes
+
+def insert_rows(table: str, rows: list[dict[str, Any]]) -> None:
+    """Insert rows into a table in one statement.
+
+    The rows go over as one JSON document, converted by json_transform into
+    the table's own column types, read from the catalog. executemany would
+    convert and insert a row at a time, which is many times slower.
+
+    Only the columns some row supplies are inserted, so a column no row
+    mentions takes its default, such as a timestamp of now. A column some
+    rows supply and others leave out is NULL in those others.
+    """
+    if not rows:
+        return
+    conn = get_connection()
+    types = dict(conn.execute(
+        """
+        SELECT column_name, data_type FROM duckdb_columns()
+        WHERE database_name = current_database() AND schema_name = 'main' AND table_name = ?
+        ORDER BY column_index
+        """, [table]
+    ).fetchall())
+    supplied = set().union(*(row.keys() for row in rows))
+    if not supplied or supplied - types.keys():
+        raise ValueError(f"Check the column names for {table}.")
+    structure = {k: v for k, v in types.items() if k in supplied}
+    columns = ", ".join('"' + k.replace('"', '""') + '"' for k in structure)
+    target = table.replace('"', '""')
+    conn.execute(
+        f'INSERT INTO "{target}" ({columns}) SELECT r.* FROM '
+        '(SELECT unnest(json_transform_strict(?, ?)) AS r)',
+        [json.dumps(rows, default=_json_value), json.dumps([structure])],
+    )
+
+
+def _json_value(value: Any) -> str:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    raise TypeError(f"Cannot store {type(value).__name__} in a table.")

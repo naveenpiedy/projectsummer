@@ -15,8 +15,8 @@ import os
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 import pytest
-
 from export_fixture import write_export
+
 from projectsummer.core import db, registry
 
 # tmdb_id, title, year, runtime, genres, directors, on_watchlist, watched
@@ -28,6 +28,18 @@ SAMPLE_FILMS = [
     (348, "Alien", 1979, 117, ["Horror", "Science Fiction"], ["Ridley Scott"], True, False),
     (238, "The Godfather", 1972, 175, ["Drama", "Crime"], ["Francis Ford Coppola"], True, True),
 ]
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(monkeypatch, tmp_path):
+    """Tests opt into reading their own settings in test_config."""
+    from projectsummer import config
+
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / config.APP_NAME)
+    monkeypatch.setattr(config, "_env_loaded", True)
+    for key in (config.DB_PATH_ENV, config.TMDB_TOKEN_ENV, config.USERNAME_ENV,
+                config.MCP_READ_ONLY_ENV, registry.PLUGIN_PATH_ENV):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture(autouse=True)

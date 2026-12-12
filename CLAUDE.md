@@ -87,18 +87,20 @@ quotes unconvertible values in error messages, so file access on any connection
 reachable by an agent's SQL can leak files. Plugins never open connections
 themselves; they call `db.get_connection()` / `db.query()`.
 
+**DuckDB.** Require `duckdb>=2.0.1,<3`. DuckDB 1.5.5 can reject the same
+diary keys when rebuilding after a reopen. Keep the rebuild in one transaction
+so a failure leaves the previous diary intact.
+
 **Schema changes.** Everything in `schema.sql` is `CREATE ... IF NOT EXISTS`.
 `db.init_schema` re-applies the file only when its SHA-256 fingerprint differs
-from the one recorded in `sync_state`, then runs `CHECKPOINT`. Keep it that
-way: DuckDB 1.5.5 cannot replay a `COMMENT ON COLUMN` from the write-ahead log,
-so a process killed mid-open used to leave a log that stopped the library
-opening at all (it happened; `DatabaseRecoveryError` now explains the
-recovery). Never make routine opens write. So:
+from the one recorded in `sync_state`, then runs `CHECKPOINT`. Older libraries
+can still have an unreadable write-ahead log, so keep the recovery guidance
+in `DatabaseRecoveryError`. Never make routine opens write.
 - A **new table** reaches existing databases automatically. Prefer this, and
   give a new table every column it will ever need up front.
-- A **new or changed column on an existing table** does not. It needs a
-  `SCHEMA_VERSION` bump in `db.py`, and with no migrations that means users
-  rebuild — including about 20 minutes of Letterboxd resolution.
+- A **new or changed column on an existing table** needs a numbered migration
+  in `core/migrations.py` as well. Schema 2 is the baseline. Test upgrades
+  on a copy and leave committed migrations intact.
 - There are deliberately **no foreign keys** (DuckDB rejects LIST-column updates
   on referenced rows in a transaction). Add dangling-reference checks to the
   `integrity_orphans` view instead.
@@ -177,6 +179,6 @@ far goes step by step, with a plan approved first and a pause after each step.
    folder of Markdown files with YAML frontmatter (film, date, rating,
    rewatch, tags, review), for Obsidian and the like. Naveen raised it on
    2026-09-18 as "for the future"; raise it before building.
-7. **CI.** `.github/workflows/tests.yml` runs `uv sync --locked && uv run pytest`
-   on Ubuntu for 3.11-3.13 on every PR and push to main (added 2026-09-22).
-   Free because the repo is public.
+7. **CI.** `.github/workflows/tests.yml` runs Ruff and tests on Ubuntu
+   (Python 3.11-3.14), plus tests on Windows and macOS (Python 3.14),
+   on every PR and push to main.

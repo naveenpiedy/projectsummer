@@ -83,7 +83,7 @@ def random_watchlist_pick(
 
     if genre is not None:
         conditions.append(
-            "list_contains(list_transform(genres, g -> lower(g)), lower(?))"
+            "list_contains(list_transform(genres, lambda g: lower(g)), lower(?))"
         )
         params.append(genre)
 
