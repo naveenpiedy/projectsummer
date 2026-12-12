@@ -26,7 +26,7 @@ class SetupResult(Result):
 
 
 @plugin(name="ingest", category="library", access="write")
-def ingest(export_path: Path) -> IngestResult:
+def ingest(export_path: Path, replace_rss: bool = False) -> IngestResult:
     """Import a Letterboxd CSV export.
 
     Download your export from Letterboxd (Settings -> Data -> Export Your
@@ -39,6 +39,8 @@ def ingest(export_path: Path) -> IngestResult:
     Args:
         export_path: Your export .zip, or an unzipped directory containing
             diary.csv and watchlist.csv.
+        replace_rss: Discard all saved RSS viewings in favour of a complete
+            diary.csv. Use only with a fresh export that covers every viewing.
 
     Returns:
         Counts of what was loaded, plus any files that were skipped.
@@ -46,7 +48,7 @@ def ingest(export_path: Path) -> IngestResult:
     Raises:
         ExportNotFoundError: If the path holds no Letterboxd CSVs.
     """
-    return ingest_export(export_path)
+    return ingest_export(export_path, replace_rss=replace_rss)
 
 
 @plugin(name="resolve", category="library", access="write", open_world=True)
@@ -145,7 +147,7 @@ def sync(username: str | None = None) -> SyncResult:
 
 
 @plugin(name="setup", category="library", access="write", open_world=True)
-def setup(export_path: Path) -> SetupResult:
+def setup(export_path: Path, replace_rss: bool = False) -> SetupResult:
     """Build your library from a Letterboxd export in one go.
 
     Runs ingest, resolve and enrich in turn: the whole first-time setup. For a
@@ -160,6 +162,8 @@ def setup(export_path: Path) -> SetupResult:
     Args:
         export_path: Your export .zip, or an unzipped directory containing
             diary.csv and watchlist.csv.
+        replace_rss: Discard all saved RSS viewings in favour of a complete
+            diary.csv. Use only with a fresh export that covers every viewing.
 
     Returns:
         What each of the three steps did.
@@ -177,7 +181,7 @@ def setup(export_path: Path) -> SetupResult:
         )
 
     progress.note("Step 1 of 3: importing your export")
-    imported = ingest_export(export_path)
+    imported = ingest_export(export_path, replace_rss=replace_rss)
     progress.note("Step 2 of 3: looking up TMDB ids on Letterboxd")
     resolved = resolve_all()
     progress.note("Step 3 of 3: fetching metadata and people from TMDB")

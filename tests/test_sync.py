@@ -438,3 +438,69 @@ def test_rss_batch_rolls_back_on_failure(library, monkeypatch):
         sync_feed(username="someone", xml=feed(watch_item(393, "Solaris")))
     assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
     assert library.execute("SELECT count(*) FROM diary_entries WHERE tmdb_id = 393").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("corrected", [False, True], ids=["deleted", "date-corrected"])
+def test_newer_diary_replaces_old_feed_history(library, export, corrected):
+    item = watch_item(393, "Solaris", watched="2026-09-14", rating="2")
+    sync_feed(username="someone", xml=feed(item))
+    if corrected:
+        sync_feed(username="someone", xml=feed(item.replace("2026-09-14", "2026-09-13")))
+    with (export / "diary.csv").open("a", encoding="utf-8") as diary:
+        if corrected:
+            diary.write("2026-09-15,Solaris,1972,https://boxd.it/corrected,5,,,2026-09-13\n")
+        diary.write("2026-09-17,Alien,1979,https://boxd.it/later,4,Yes,,2026-09-16\n")
+    ingest_export(export)
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        rows = library.execute("SELECT watched_date::VARCHAR, rating FROM diary_entries WHERE tmdb_id = 393")
+        assert rows.fetchall() == ([("2026-09-13", 5)] if corrected else [])
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+
+
+def test_retained_feed_rating_cannot_replace_export_rating(library, export):
+    item = watch_item(GODFATHER_TMDB, "Godfather", watched="", rating="2", published="")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT my_rating FROM films WHERE tmdb_id = 238").fetchone() == (5,)
+    assert library.execute("SELECT rating FROM diary_entries WHERE tmdb_id = 238").fetchall() == [(2,)]
+
+
+def test_authoritative_export_can_remove_even_the_last_feed_item(library, export):
+    from projectsummer.core.plugins.library import ingest
+
+    sync_feed(username="someone", xml=feed(watch_item(393, "Solaris", watched="", published="")))
+    ingest(export, replace_rss=True)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT count(*) FROM diary_entries WHERE tmdb_id = 393").fetchone() == (0,)
+    assert library.execute("SELECT watched, my_rating FROM films WHERE tmdb_id = 393").fetchone() == (False, None)
+
+
+def test_replace_rss_refuses_a_partial_export_and_rolls_back_bad_input(library, tmp_path, export, monkeypatch):
+    from projectsummer.core.ingest import MalformedExportError
+
+    sync_feed(username="someone", xml=feed(watch_item(393, "Solaris")))
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "watchlist.csv").write_bytes((export / "watchlist.csv").read_bytes())
+    with pytest.raises(MalformedExportError, match="diary.csv"):
+        ingest_export(partial, replace_rss=True)
+
+    def fail_after_diary(*args):
+        raise MalformedExportError("interrupted after reading diary")
+
+    monkeypatch.setattr("projectsummer.core.ingest._ingest_profile", fail_after_diary)
+    with pytest.raises(MalformedExportError):
+        ingest_export(export, replace_rss=True)
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+
+def test_feed_logged_after_export_survives_even_for_a_backdated_watch(library, export):
+    item = watch_item(393, "Solaris", watched="2020-01-01", rating="4")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT watched_date::VARCHAR FROM diary_entries WHERE tmdb_id = 393").fetchall() == [
+        ("2020-01-01",)
+    ]

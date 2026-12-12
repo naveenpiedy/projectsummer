@@ -817,11 +817,13 @@ def _restore_feed(conn: duckdb.DuckDBPyConnection) -> None:
     """)
     conn.execute("""
         UPDATE films f SET watched = TRUE, liked = f.liked OR r.liked,
-            my_rating = coalesce(r.rating, f.my_rating)
+            my_rating = coalesce(r.new_rating, f.my_rating, r.old_rating)
         FROM (
             SELECT tmdb_id, bool_or(liked) AS liked,
                 first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)
-                    FILTER (WHERE rating IS NOT NULL) AS rating
+                    FILTER (WHERE rating IS NOT NULL AND NOT before_import) AS new_rating,
+                first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)
+                    FILTER (WHERE rating IS NOT NULL AND before_import) AS old_rating
             FROM staging_rss GROUP BY tmdb_id
         ) r WHERE r.tmdb_id = f.tmdb_id
     """)

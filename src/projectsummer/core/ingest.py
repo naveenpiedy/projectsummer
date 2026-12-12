@@ -122,7 +122,7 @@ class IngestResult(Result):
 
 # ------------------------------------------------------------------- public
 
-def ingest_export(export_path: str | Path) -> IngestResult:
+def ingest_export(export_path: str | Path, *, replace_rss: bool = False) -> IngestResult:
     """Load every CSV in a Letterboxd export into the database.
 
     Accepts either the `.zip` Letterboxd hands you or an already-unzipped
@@ -138,6 +138,7 @@ def ingest_export(export_path: str | Path) -> IngestResult:
     Args:
         export_path: The export `.zip`, or an unzipped directory containing
             `diary.csv` and `watchlist.csv`.
+        replace_rss: Treat this diary as complete, discarding all earlier feed rows.
 
     Returns:
         An :class:`IngestResult` counting what was loaded.
@@ -158,12 +159,12 @@ def ingest_export(export_path: str | Path) -> IngestResult:
             prefix="letterboxd-export-", ignore_cleanup_errors=True
         ) as workspace:
             unpacked = _extract_export(source, Path(workspace))
-            return _ingest_directory(unpacked, reported_as=source)
+            return _ingest_directory(unpacked, reported_as=source, replace_rss=replace_rss)
 
-    return _ingest_directory(source, reported_as=source)
+    return _ingest_directory(source, reported_as=source, replace_rss=replace_rss)
 
 
-def _ingest_directory(directory: Path, *, reported_as: Path) -> IngestResult:
+def _ingest_directory(directory: Path, *, reported_as: Path, replace_rss: bool) -> IngestResult:
     """Ingest an unzipped export directory.
 
     Args:
@@ -172,15 +173,17 @@ def _ingest_directory(directory: Path, *, reported_as: Path) -> IngestResult:
         reported_as: What the user asked for, so the report names the archive
             they passed rather than a temporary directory that no longer
             exists by the time they read it.
+        replace_rss: Whether to trust this diary even for undated or newer feed entries.
     """
     _check_export(directory)
+    if replace_rss and not (directory / "diary.csv").is_file():
+        raise MalformedExportError("--replace-rss needs a complete export with diary.csv.")
 
     conn = db.get_connection()
     skipped: list[str] = []
 
     conn.execute("BEGIN TRANSACTION")
     try:
-        conn.execute("UPDATE staging_rss SET before_import = TRUE")
         if (directory / "watchlist.csv").is_file():
             conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('watchlist_imported', '1')")
         else:
@@ -188,6 +191,14 @@ def _ingest_directory(directory: Path, *, reported_as: Path) -> IngestResult:
         _remove_stale_lists(conn, directory)
         films = _ingest_film_sources(conn, directory, skipped)
         diary = _ingest_diary(conn, directory, skipped)
+        if replace_rss:
+            conn.execute("DELETE FROM staging_rss")
+        else:
+            # A corrected or deleted viewing need not have an exact match.
+            # Compare logging dates, since a new entry can be backdated.
+            if (directory / "diary.csv").is_file():
+                conn.execute("DELETE FROM staging_rss WHERE logged_date <= (SELECT max(logged_date) FROM staging_diary)")
+            conn.execute("UPDATE staging_rss SET before_import = TRUE")
         list_count, entry_count = _ingest_lists(conn, directory, skipped)
         profile = _ingest_profile(conn, directory, skipped)
         conn.execute("COMMIT")

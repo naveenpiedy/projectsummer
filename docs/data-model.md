@@ -50,6 +50,16 @@ deliberately not stored. One user per database file.
 `staging_rss` retains feed viewings across enrichment runs. Summer matches
 a feed item to the diary by film id and viewing date. This keeps the
 export's tags and logging date when the feed supplies a review or rating.
-A later export takes over a viewing when it includes that film and date.
-Multiple logs of the same film on the same day cannot be distinguished
-by this feed matching rule. A feed-only viewing stays until matched.
+An export replaces feed entries through the latest **logging date** in
+its diary, including viewings subsequently corrected or deleted. The
+viewing date may be much earlier for a backdated watch. A matching film
+and viewing date also lets the export take over when the clocks differ.
+
+Newer feed items and items without a logging date survive unless matched.
+Their historical ratings stay with the viewing. An explicit film rating
+in the export takes precedence over ratings from earlier syncs. A subsequent
+sync can supply a new rating. Multiple logs of the same film on the same
+day cannot be distinguished by the feed matching rule.
+
+If the last logged viewing was removed, the remaining dates may not show
+how recent the export is. See [replacing RSS history](using-the-cli.md#replacing-rss-history).

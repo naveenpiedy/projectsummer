@@ -181,7 +181,7 @@ CREATE TABLE IF NOT EXISTS staging_rss (
     link VARCHAR,
     before_import BOOLEAN DEFAULT FALSE
 );
-COMMENT ON TABLE staging_rss IS 'RSS viewings retained until a subsequent export contains them.';
+COMMENT ON TABLE staging_rss IS 'RSS viewings outside the imported diary coverage, plus updates since import.';
 COMMENT ON COLUMN staging_rss.viewing_key IS 'TMDB id and watched date, including undated entries.';
 COMMENT ON COLUMN staging_rss.tmdb_id IS 'TMDB film id from the feed.';
 COMMENT ON COLUMN staging_rss.watched_date IS 'Day viewed, when supplied.';

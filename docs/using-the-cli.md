@@ -32,6 +32,16 @@ likes are not published in any feed, so those still come from a fresh export.
 A film you have never logged before arrives with its cast and crew, and the
 details of anyone new on it.
 
+### Replacing RSS history
+
+Importing a diary retires older feed items through its last logging date.
+A re-import of an old export therefore keeps more recent feed activity.
+If you deleted the latest entry, or a feed item has no logging date, use
+a fresh, complete export and run `summer setup EXPORT.zip --replace-rss`.
+This discards **all** saved RSS entries, even those absent from the export.
+The same option is available on `summer ingest`, followed by the usual
+`resolve` and `enrich` steps. It requires `diary.csv`.
+
 ### Upgrading from a version without people
 
 Libraries enriched before cast and crew were kept have films but no people.
