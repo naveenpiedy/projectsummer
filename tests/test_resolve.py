@@ -12,7 +12,7 @@ import requests
 
 from projectsummer.core import db, resolve
 from projectsummer.core.ingest import ingest_export
-from projectsummer.core.resolve import Identity, fetch_identity, resolve_all
+from projectsummer.core.resolve import fetch_identity, resolve_all
 
 FILM_PAGE = """
 <html><body>

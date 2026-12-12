@@ -5,6 +5,13 @@ Every command takes `--json` for the raw result instead of a table, and
 [quickstart](../README.md#getting-started) covers importing your export;
 this page is everything after that.
 
+## Checking your installation
+
+Run `summer --version` or `summer doctor --json`. The checks leave the library
+untouched, even with `--db`. A warning points to optional or unfinished setup.
+A failure gives exit code 1. Only `summer doctor --online` contacts TMDB to
+verify your token. MCP offers the offline check only.
+
 ## Keeping it current
 
 

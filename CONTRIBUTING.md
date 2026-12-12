@@ -85,12 +85,10 @@ exposed over MCP by default, write plugins only with `mcp=True`, and
 pinned lists in `tests/test_registry.py` and `tests/test_mcp_server.py` in the
 same commit — they exist so that no tool reaches an assistant by accident.
 
-**Schema changes are expensive for the people already using it.** A new table
-reaches existing databases automatically, so prefer one, and give it every
-column it will ever need up front. A new or changed column on an existing
-table does not: it needs a `SCHEMA_VERSION` bump, and with no migrations that
-means every user rebuilds, including about twenty minutes of Letterboxd
-resolution. Every public table and column needs a `COMMENT ON` description —
+**Schema changes.** New tables are created from `schema.sql`. For changes to
+existing tables, update the schema and append a numbered step to
+`core/migrations.py`. Test that the upgrade preserves data and rolls back
+cleanly on failure. Every public table and column needs a `COMMENT ON` description —
 a test enforces it, and assistants read them. [The data
 model](docs/data-model.md) explains the shape and why it is that way.
 
@@ -142,3 +140,12 @@ an assistant that cannot see a tool.
 
 If it is a security problem, do not open an issue: [SECURITY.md](SECURITY.md)
 has the private route.
+
+## Release checks
+
+Run `uv run ruff check`, `uv run pytest` and `uv build`. Keep the package
+and manifest versions equal. The release workflow is disabled until the
+maintainer sets up the PyPI trusted publisher for this repository, workflow
+`release.yml` and environment `pypi`, then sets the repository variable
+`PYPI_PUBLISH_ENABLED` to `true`. Publishing a GitHub release tagged
+`v<version>` then tests, builds and publishes that version.

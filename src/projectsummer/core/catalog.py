@@ -49,6 +49,7 @@ INTERNAL_RELATIONS = frozenset(
         "film_credit_fetches",
         "films_not_on_tmdb",
         "sync_state",
+        "staging_rss",
         "integrity_orphans",
     }
 )

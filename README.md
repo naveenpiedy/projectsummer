@@ -32,6 +32,12 @@ You also need a free [TMDB](https://www.themoviedb.org/) API token — the long
 
 ## Getting started
 
+Run `summer doctor` for an offline setup check. `summer doctor --online`
+also verifies the TMDB token. Summer reads the closest `.env` above the
+working directory, falling back to one in the per-user data folder.
+Existing environment variables take precedence.
+
+
 Download your data from Letterboxd (Settings → Data → Export Your Data), then
 point Project Summer at the `.zip`. There is no need to unzip it.
 

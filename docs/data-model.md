@@ -44,3 +44,12 @@ cache that keeps Letterboxd lookups down to one per film.
 Your email address, which appears in Letterboxd's `profile.csv`, is
 deliberately not stored. One user per database file.
 
+
+## How RSS and exports fit together
+
+`staging_rss` retains feed viewings across enrichment runs. Summer matches
+a feed item to the diary by film id and viewing date. This keeps the
+export's tags and logging date when the feed supplies a review or rating.
+A later export takes over a viewing when it includes that film and date.
+Multiple logs of the same film on the same day cannot be distinguished
+by this feed matching rule. A feed-only viewing stays until matched.

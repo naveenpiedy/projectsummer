@@ -9,6 +9,7 @@ keep, and fields TMDB returns as 0 or "" rather than null.
 from __future__ import annotations
 
 import pytest
+from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
 
 from projectsummer.core import credits, db
 from projectsummer.core.enrich import (
@@ -21,8 +22,6 @@ from projectsummer.core.enrich import (
 )
 from projectsummer.core.ingest import ingest_export
 from projectsummer.core.resolve import Identity, remember
-
-from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
 
 
 def tmdb_response(tmdb_id=27205, title="Inception", release="2010-07-15"):

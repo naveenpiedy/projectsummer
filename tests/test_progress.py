@@ -134,10 +134,10 @@ def test_a_reporter_is_removed_even_after_a_failure():
 # --------------------------------------------------- the long commands report
 
 def test_resolve_reports_progress(empty_conn, export):
+    from test_resolve import FILM_PAGE, FakeSession
+
     from projectsummer.core.ingest import ingest_export
     from projectsummer.core.resolve import resolve_all
-
-    from test_resolve import FILM_PAGE, FakeSession
 
     ingest_export(export)
     from projectsummer.core import resolve as resolve_module
@@ -154,12 +154,12 @@ def test_resolve_reports_progress(empty_conn, export):
 
 
 def test_enrich_reports_progress_and_its_final_steps(empty_conn, export):
+    from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
+    from test_enrich import FakeClient
+
     from projectsummer.core.enrich import enrich_all
     from projectsummer.core.ingest import ingest_export
     from projectsummer.core.resolve import Identity, remember
-
-    from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
-    from test_enrich import FakeClient
 
     ingest_export(export)
     for uri, tmdb_id in [(SHINING, 694), (ALIEN, 348), (GODFATHER, 238), (UNSEEN, 393)]:

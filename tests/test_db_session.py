@@ -69,7 +69,7 @@ def test_the_lock_is_released_when_the_session_ends(library):
 def test_the_session_closes_even_when_the_work_fails(library):
     with pytest.raises(ZeroDivisionError):
         with db.session(library) as conn:
-            1 / 0
+            raise ZeroDivisionError
 
     with pytest.raises(duckdb.ConnectionException):
         conn.execute("SELECT 1")

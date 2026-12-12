@@ -322,10 +322,9 @@ when the file's fingerprint changes.
 
 - **A new table** reaches existing libraries automatically. Prefer it, and
   give it every column it will ever need up front.
-- **A new or changed column on an existing table** does not. It needs a
-  `SCHEMA_VERSION` bump, and with no migration tooling that means every user
-  rebuilds — including about twenty minutes of Letterboxd resolution. Think
-  hard before asking for that.
+- A **new or changed column on an existing table** needs a numbered migration
+  in `core/migrations.py` as well. Schema 2 is the baseline. Test upgrades
+  on a copy and leave committed migrations intact.
 - **There are no foreign keys**, deliberately: DuckDB rejects LIST-column
   updates on referenced rows inside a transaction. Add dangling-reference
   checks to the `integrity_orphans` view instead.

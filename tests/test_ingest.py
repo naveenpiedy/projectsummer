@@ -11,15 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from projectsummer.core import db
-from projectsummer.core.ingest import (
-    ExportNotFoundError,
-    MalformedExportError,
-    ingest_export,
-    parse_list_csv,
-)
-
 from export_fixture import (
     ALIEN,
     DIARY_HEADER,
@@ -31,6 +22,13 @@ from export_fixture import (
     write_minimal_export,
 )
 
+from projectsummer.core import db
+from projectsummer.core.ingest import (
+    ExportNotFoundError,
+    MalformedExportError,
+    ingest_export,
+    parse_list_csv,
+)
 
 # ------------------------------------------------------------------ loading
 
@@ -467,3 +465,14 @@ def test_a_zip_that_is_not_an_export_is_rejected(empty_conn, tmp_path):
 
     with pytest.raises(ExportNotFoundError, match="no Letterboxd CSVs"):
         ingest_export(archive)
+
+
+def test_bad_import_preserves_lists_missing_from_the_new_export(empty_conn, export):
+    ingest_export(export)
+    before = db.query("SELECT * FROM list_entries ORDER BY entry_position")
+    (export / "lists" / "favourites.csv").rename(export / "lists" / "other.csv")
+    write_csv(export / "diary.csv", "Date,Name,Letterboxd URI\n2024-01-01,X,u\n")
+    with pytest.raises(MalformedExportError):
+        ingest_export(export)
+    assert db.query("SELECT slug FROM lists") == [{"slug": "favourites"}]
+    assert before and db.query("SELECT * FROM list_entries ORDER BY entry_position") == before

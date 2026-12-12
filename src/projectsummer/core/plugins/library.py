@@ -8,10 +8,10 @@ from projectsummer import config
 from projectsummer.core import progress
 from projectsummer.core.enrich import EnrichResult, MissingTokenError, enrich_all
 from projectsummer.core.ingest import IngestResult, ingest_export
+from projectsummer.core.registry import plugin
 from projectsummer.core.resolve import DEFAULT_DELAY, ResolveResult, resolve_all
 from projectsummer.core.results import Result
 from projectsummer.core.sync import SyncResult, sync_feed
-from projectsummer.core.registry import plugin
 
 
 class SetupResult(Result):

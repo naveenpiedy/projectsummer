@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from conftest import SAMPLE_FILMS
 from pydantic import ValidationError
 
-from conftest import SAMPLE_FILMS
 from projectsummer.core import db, registry
 from projectsummer.core.errors import LetterboxdError
 from projectsummer.core.ingest import ingest_export

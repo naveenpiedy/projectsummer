@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import pytest
+from test_enrich import tmdb_credits
 
 from projectsummer.core import credits
 from projectsummer.core.credits import ACTOR, CAST_LIMIT, extract
-
-from test_enrich import tmdb_credits
 
 
 def test_leading_cast_is_kept_in_billing_order():

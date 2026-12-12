@@ -60,6 +60,7 @@ The assistant gets these tools:
 |---|---|
 | `describe_schema` | Tables, then a table's columns, then what a column holds |
 | `query` | One read-only `SELECT` |
+| `doctor` | Offline diagnostics, available via search even before importing |
 | `overview`, `lists`, `random_watchlist_pick`, `trends`, `taste`, `list_overlap` | The same as the commands |
 | `sync` | Fetches your recent diary entries from Letterboxd's feed |
 | `set_list_ranked` | Marks a list as ranked |
@@ -111,8 +112,7 @@ What an assistant can do is enforced by the server, not left to the model:
   That matters beyond `query`: `list_builder` takes SQL too, and a query that
   reads a file could otherwise leak it, `.env` and all, through an error
   message.
-- **Files go only into the output folder** (`output` in the per-user data
-  directory). An absolute path, or one that climbs out, is refused.
+- **Files go only into the output folder** (`output` beside the selected database). An absolute path, or one that climbs out, is refused.
 - **Your own commands are never locked out.** The database is opened for each
   call and closed straight after, so `summer sync` works while your assistant
   is open.

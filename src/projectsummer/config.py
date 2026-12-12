@@ -44,7 +44,10 @@ def find_env_file() -> Path | None:
     own directory, which for an installed package is inside site-packages.
     """
     found = find_dotenv(ENV_FILE, usecwd=True)
-    return Path(found) if found else None
+    if found:
+        return Path(found)
+    fallback = data_dir() / ENV_FILE
+    return fallback if fallback.is_file() else None
 
 
 def load_env_file(path: Path | None = None, override: bool = False) -> bool:
@@ -103,13 +106,13 @@ def username() -> str | None:
     return os.environ.get(USERNAME_ENV) or None
 
 
-def output_dir() -> Path:
+def output_dir(database: Path | None = None) -> Path:
     """Where files made over MCP are written, such as built lists.
 
     An agent's relative path is resolved here, never against the working
     directory: a chat client starts the server wherever it likes.
     """
-    return data_dir() / "output"
+    return (database or db_path()).parent / "output"
 
 
 def mcp_read_only() -> bool:

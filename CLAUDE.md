@@ -96,9 +96,9 @@ opening at all (it happened; `DatabaseRecoveryError` now explains the
 recovery). Never make routine opens write. So:
 - A **new table** reaches existing databases automatically. Prefer this, and
   give a new table every column it will ever need up front.
-- A **new or changed column on an existing table** does not. It needs a
-  `SCHEMA_VERSION` bump in `db.py`, and with no migrations that means users
-  rebuild — including about 20 minutes of Letterboxd resolution.
+- A **new or changed column on an existing table** needs a numbered migration
+  in `core/migrations.py` as well. Schema 2 is the baseline. Test upgrades
+  on a copy and leave committed migrations intact.
 - There are deliberately **no foreign keys** (DuckDB rejects LIST-column updates
   on referenced rows in a transaction). Add dangling-reference checks to the
   `integrity_orphans` view instead.

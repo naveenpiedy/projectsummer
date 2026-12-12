@@ -178,11 +178,14 @@ def _ingest_directory(directory: Path, *, reported_as: Path) -> IngestResult:
     conn = db.get_connection()
     skipped: list[str] = []
 
-    # Deliberately before the transaction below -- see the function's docstring.
-    _remove_stale_lists(conn, directory)
-
     conn.execute("BEGIN TRANSACTION")
     try:
+        conn.execute("UPDATE staging_rss SET before_import = TRUE")
+        if (directory / "watchlist.csv").is_file():
+            conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('watchlist_imported', '1')")
+        else:
+            conn.execute("DELETE FROM sync_state WHERE key = 'watchlist_imported'")
+        _remove_stale_lists(conn, directory)
         films = _ingest_film_sources(conn, directory, skipped)
         diary = _ingest_diary(conn, directory, skipped)
         list_count, entry_count = _ingest_lists(conn, directory, skipped)
@@ -380,7 +383,7 @@ def _ingest_diary(
             coalesce(try_cast(d."Rewatch" AS BOOLEAN), FALSE),
             CASE
                 WHEN d."Tags" IS NULL OR trim(d."Tags") = '' THEN NULL
-                ELSE list_transform(string_split(d."Tags", '{_TAG_SPLIT}'), t -> trim(t))
+                ELSE list_transform(string_split(d."Tags", '{_TAG_SPLIT}'), lambda t: trim(t))
             END,
             {review_select}
         FROM {_READ_CSV} d
@@ -404,11 +407,7 @@ def _ingest_lists(
 ) -> tuple[int, int]:
     """Parse every list CSV into `lists` and `list_entries`.
 
-    Lists are upserted on their slug rather than deleted and re-created.
-    DuckDB refuses to delete a parent row in the same transaction that deleted
-    the children referencing it -- even once none remain -- so a delete-and-
-    reload of both tables cannot be atomic. See :func:`_remove_stale_lists`.
-    Upserting also keeps `list_id` stable across re-imports.
+    Upserting by slug keeps list_id stable across re-imports.
     """
     lists_dir = directory / "lists"
     if not lists_dir.is_dir():
@@ -452,24 +451,17 @@ def _ingest_lists(
         conn.execute("DELETE FROM list_entries WHERE list_id = ?", [list_id])
 
         if parsed.entries:
-            conn.executemany(
-                """
-                INSERT INTO list_entries
-                    (list_id, entry_position, name, year, letterboxd_uri, description)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                [
-                    (
-                        list_id,
-                        entry["position"],
-                        entry["name"],
-                        entry["year"],
-                        entry["url"],
-                        entry["description"],
-                    )
-                    for entry in parsed.entries
-                ],
-            )
+            db.insert_rows("list_entries", [
+                {
+                    "list_id": list_id,
+                    "entry_position": entry["position"],
+                    "name": entry["name"],
+                    "year": entry["year"],
+                    "letterboxd_uri": entry["url"],
+                    "description": entry["description"],
+                }
+                for entry in parsed.entries
+            ])
             entry_count += len(parsed.entries)
 
     return list_count, entry_count
@@ -478,10 +470,7 @@ def _ingest_lists(
 def _remove_stale_lists(conn: duckdb.DuckDBPyConnection, directory: Path) -> None:
     """Drop Letterboxd lists that no longer appear in the export.
 
-    Runs outside the main transaction on purpose. DuckDB's foreign keys reject
-    deleting a parent row in the same transaction that deleted the children
-    referencing it, even when none remain -- so the two deletes have to commit
-    separately. In autocommit they do.
+    Schema 2 removed foreign keys, so both deletes can roll back with the import.
 
     Lists whose source is not 'letterboxd' (AFI Top 100, a friend's ranked
     list) are never touched: they did not come from the export, so its absence
@@ -564,7 +553,7 @@ def _list_metadata(rows: list[list[str]]) -> dict[str, str]:
     """Pull the one-row metadata table out of a list export's preamble."""
     for index, row in enumerate(rows):
         if row and row[0] == "Date" and index + 1 < len(rows):
-            return dict(zip(row, rows[index + 1]))
+            return dict(zip(row, rows[index + 1], strict=False))
     return {}
 
 

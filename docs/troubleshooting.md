@@ -34,19 +34,12 @@ The MCP server opens the library per call and closes it straight after, so
 your own `summer` commands work while a chat client is open. A long `enrich`
 is the exception: it holds the library for its whole run.
 
-### "This database uses schema version X"
+### Schema version errors
 
-The library was built by a version of the tool whose tables differ from this
-one's. There is no migration tooling, so re-create it:
-
-```bash
-summer setup letterboxd-you-2026-09-16.zip
-```
-
-That re-imports, re-resolves and re-enriches. Resolution is the slow part,
-about twenty minutes for a thousand films, and it is cached, so a rebuild in
-the same file is faster than the first time. Point `LETTERBOXD_DB` at another
-path first if you want to keep the old file.
+Run `summer doctor` first. A writable open, such as `summer overview`,
+upgrades a supported library from schema 2 onwards. If the database is
+newer than the application, update Summer first. For older, unsupported
+libraries, keep the original file and run `summer --db NEW_PATH setup EXPORT.zip`.
 
 ### "No database at ..."
 
@@ -166,7 +159,7 @@ uv sync --extra mcp
 
 ### An assistant cannot write a list file
 
-Files go only into the output folder in your per-user data directory
+MCP files go only into the output folder beside the selected database
 (`%LOCALAPPDATA%\projectsummer\output` on Windows). An absolute path, or one
 climbing out with `..`, is refused.
 

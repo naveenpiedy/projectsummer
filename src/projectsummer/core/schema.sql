@@ -167,6 +167,32 @@ CREATE TABLE IF NOT EXISTS sync_state (
     updated_at TIMESTAMP NOT NULL DEFAULT current_timestamp
 );
 
+-- RSS and CSV use different clocks for the same viewing. Match on the film
+-- and viewing date, just as sync does, and keep export tags on a match.
+CREATE TABLE IF NOT EXISTS staging_rss (
+    viewing_key VARCHAR PRIMARY KEY,
+    tmdb_id BIGINT NOT NULL,
+    watched_date DATE,
+    logged_date DATE,
+    rating DOUBLE,
+    rewatch BOOLEAN NOT NULL,
+    liked BOOLEAN NOT NULL,
+    review VARCHAR,
+    link VARCHAR,
+    before_import BOOLEAN DEFAULT FALSE
+);
+COMMENT ON TABLE staging_rss IS 'RSS viewings retained until a subsequent export contains them.';
+COMMENT ON COLUMN staging_rss.viewing_key IS 'TMDB id and watched date, including undated entries.';
+COMMENT ON COLUMN staging_rss.tmdb_id IS 'TMDB film id from the feed.';
+COMMENT ON COLUMN staging_rss.watched_date IS 'Day viewed, when supplied.';
+COMMENT ON COLUMN staging_rss.logged_date IS 'Publication date in the feed.';
+COMMENT ON COLUMN staging_rss.rating IS 'Rating for this viewing.';
+COMMENT ON COLUMN staging_rss.rewatch IS 'Whether this was a rewatch.';
+COMMENT ON COLUMN staging_rss.liked IS 'Whether the film was liked.';
+COMMENT ON COLUMN staging_rss.review IS 'Review text when available.';
+COMMENT ON COLUMN staging_rss.link IS 'Letterboxd viewing link.';
+COMMENT ON COLUMN staging_rss.before_import IS 'An export has been imported since the last observation.';
+
 -- ============================================================ staging
 
 -- Letterboxd exports identify films only by a boxd.it short link, while
@@ -469,3 +495,18 @@ COMMENT ON TABLE staging_diary IS 'Internal: diary rows from the last imported e
 COMMENT ON TABLE film_identity IS 'Internal: cache of Letterboxd link to TMDB id lookups, so each film is looked up once.';
 COMMENT ON TABLE sync_state IS 'Internal: schema version and when the RSS feed was last read.';
 COMMENT ON VIEW integrity_orphans IS 'Internal: references to rows that do not exist. Empty when the library is healthy.'; 
+
+-- Earlier versions wrote RSS viewings straight into the diary. Capture those
+-- once, before a rebuild can replace them. Export rows have their own URI.
+INSERT INTO staging_rss
+    (viewing_key, tmdb_id, watched_date, logged_date, rating, rewatch, liked, review, link)
+SELECT d.tmdb_id || '/' || coalesce(d.watched_date::VARCHAR, 'None'),
+       d.tmdb_id, d.watched_date, d.logged_date, d.rating, d.rewatch, f.liked, d.review, d.letterboxd_uri
+FROM diary_entries d JOIN films f USING (tmdb_id)
+WHERE EXISTS (SELECT 1 FROM sync_state WHERE key = 'last_rss_sync')
+  AND NOT EXISTS (SELECT 1 FROM sync_state WHERE key = 'rss_staging_initialised')
+  AND (d.letterboxd_uri LIKE 'https://letterboxd.com/%/film/%' OR d.letterboxd_uri IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM staging_diary s WHERE s.entry_uri = d.letterboxd_uri)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO sync_state (key, value) VALUES ('rss_staging_initialised', '1') ON CONFLICT DO NOTHING;

@@ -18,7 +18,6 @@ from projectsummer.core.ingest import ingest_export
 from projectsummer.core.plugins.explore import overview
 from projectsummer.core.plugins.lists import set_list_ranked, show_lists
 
-
 # ---------------------------------------------------------------- overview
 
 def test_overview_works_on_an_empty_database(empty_conn):
