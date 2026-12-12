@@ -109,7 +109,9 @@ def test_type_hints_drive_coercion(app, conn):
 
     bad = runner.invoke(app, ["random-watchlist-pick", "--max-runtime", "abc"])
     assert bad.exit_code == 2
-    assert "not a valid int" in flat(output_of(bad))
+    # Typer words the reason differently between versions, so only its prefix,
+    # which names the option at fault, is checked.
+    assert "Invalid value for '--max-runtime'" in flat(output_of(bad))
 
 
 # ------------------------------------------------------------------- errors
