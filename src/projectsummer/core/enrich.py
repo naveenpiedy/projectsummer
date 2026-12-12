@@ -790,11 +790,28 @@ def rebuild_diary() -> DiaryRebuild:
 
 
 def _restore_feed(conn: duckdb.DuckDBPyConnection) -> None:
-    """A subsequent export takes over a viewing once it actually contains it."""
+    """Reconcile RSS after building the export-only diary, before overlaying the feed."""
+    # An export can correct or delete an old log. If a row on the same
+    # viewing date is still unmatched, keep the feed evidence until the
+    # next rebuild. An exact film/date match always settles the question.
     conn.execute("""
-        DELETE FROM staging_rss r WHERE before_import AND EXISTS (
-            SELECT 1 FROM diary_entries d WHERE d.tmdb_id = r.tmdb_id
-              AND d.watched_date IS NOT DISTINCT FROM r.watched_date
+        WITH unmatched AS (
+            SELECT s.watched_date FROM staging_diary s
+            ANTI JOIN diary_entries d ON d.letterboxd_uri = s.entry_uri
+        )
+        DELETE FROM staging_rss r
+        WHERE r.before_import AND (
+            EXISTS (
+                SELECT 1 FROM diary_entries d WHERE d.tmdb_id = r.tmdb_id
+                  AND d.watched_date IS NOT DISTINCT FROM r.watched_date
+            )
+            OR (
+                r.logged_date <= (SELECT max(logged_date) FROM staging_diary)
+                AND NOT EXISTS (
+                    SELECT 1 FROM unmatched u
+                    WHERE u.watched_date IS NOT DISTINCT FROM r.watched_date
+                )
+            )
         )
     """)
     # Retain the export's tags, URI and logging date on overlapping viewings.
@@ -819,7 +836,8 @@ def _restore_feed(conn: duckdb.DuckDBPyConnection) -> None:
         UPDATE films f SET watched = TRUE, liked = f.liked OR r.liked,
             my_rating = coalesce(r.new_rating, f.my_rating, r.old_rating)
         FROM (
-            SELECT tmdb_id, bool_or(liked) AS liked,
+            SELECT tmdb_id,
+                coalesce(bool_or(liked) FILTER (WHERE NOT before_import), FALSE) AS liked,
                 first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)
                     FILTER (WHERE rating IS NOT NULL AND NOT before_import) AS new_rating,
                 first(rating ORDER BY coalesce(logged_date, watched_date) DESC, watched_date DESC)

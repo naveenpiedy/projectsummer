@@ -55,9 +55,20 @@ its diary, including viewings subsequently corrected or deleted. The
 viewing date may be much earlier for a backdated watch. A matching film
 and viewing date also lets the export take over when the clocks differ.
 
+If an export row on the same viewing date is still unresolved, Summer
+keeps the feed viewing until it can reconcile the two. Once the film is
+resolved, enrichment uses the matching export row exactly once. Importing
+without `diary.csv` does not retire feed entries.
+
+The cutoff has day precision. If you export, log another film later that
+same day, sync and then import that export, the rebuild can drop the new
+entry when the diary cutoff is that day. The next `summer sync` restores
+it while it is still in the feed.
+
 Newer feed items and items without a logging date survive unless matched.
 Their historical ratings stay with the viewing. An explicit film rating
-in the export takes precedence over ratings from earlier syncs. A subsequent
+in the export takes precedence over ratings from earlier syncs. Only likes
+synced after the diary import can add to the exported likes. A subsequent
 sync can supply a new rating. Multiple logs of the same film on the same
 day cannot be distinguished by the feed matching rule.
 

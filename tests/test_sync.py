@@ -446,7 +446,7 @@ def test_newer_diary_replaces_old_feed_history(library, export, corrected):
     sync_feed(username="someone", xml=feed(item))
     if corrected:
         sync_feed(username="someone", xml=feed(item.replace("2026-09-14", "2026-09-13")))
-    with (export / "diary.csv").open("a", encoding="utf-8") as diary:
+    with (export / "diary.csv").open("a", encoding="utf-8", newline="\r\n") as diary:
         if corrected:
             diary.write("2026-09-15,Solaris,1972,https://boxd.it/corrected,5,,,2026-09-13\n")
         diary.write("2026-09-17,Alien,1979,https://boxd.it/later,4,Yes,,2026-09-16\n")
@@ -504,3 +504,58 @@ def test_feed_logged_after_export_survives_even_for_a_backdated_watch(library, e
     assert library.execute("SELECT watched_date::VARCHAR FROM diary_entries WHERE tmdb_id = 393").fetchall() == [
         ("2020-01-01",)
     ]
+
+
+def test_unresolved_export_preserves_feed_until_the_viewing_matches(library, export):
+    item = watch_item(NEW_FILM_TMDB, "Newcomer", watched="2026-09-14", rating="2")
+    sync_feed(username="someone", xml=feed(item), client=FakeClient())
+    uri = "https://boxd.it/newfilm"
+    with (export / "watched.csv").open("a", encoding="utf-8", newline="\r\n") as films:
+        films.write(f"2026-09-15,Newcomer,1999,{uri}\n")
+    with (export / "diary.csv").open("a", encoding="utf-8", newline="\r\n") as diary:
+        diary.write("2026-09-15,Newcomer,1999,https://boxd.it/newlog,4,,,2026-09-14\n")
+    ingest_export(export)
+
+    def viewings():
+        return library.execute(
+            "SELECT watched_date::VARCHAR, rating FROM diary_entries WHERE tmdb_id = ?", [NEW_FILM_TMDB]
+        ).fetchall()
+
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        assert viewings() == [("2026-09-14", 2)]
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+    remember(Identity(letterboxd_uri=uri, slug="newcomer", tmdb_id=NEW_FILM_TMDB))
+    for _ in range(2):
+        enrich_all(client=FakeClient())
+        assert viewings() == [("2026-09-14", 4)]
+        assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (0,)
+
+
+def test_import_without_diary_does_not_retire_feed_against_previous_diary(library, export, tmp_path):
+    item = watch_item(SHINING_TMDB, "Shining", watched="2024-01-10", rating="2",
+                      published="Thu, 11 Jan 2024 12:00:00 +0000")
+    sync_feed(username="someone", xml=feed(item))
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "watched.csv").write_bytes((export / "watched.csv").read_bytes())
+    ingest_export(partial)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+    assert library.execute(
+        "SELECT rating FROM diary_entries WHERE tmdb_id = 694 AND watched_date = '2024-01-10'"
+    ).fetchall() == [(2,)]
+
+
+def test_only_likes_synced_after_import_can_override_export(library, export):
+    item = watch_item(GODFATHER_TMDB, "Godfather", watched="", published="", like="Yes")
+    sync_feed(username="someone", xml=feed(item))
+    ingest_export(export)
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT liked FROM films WHERE tmdb_id = 238").fetchone() == (False,)
+    assert library.execute("SELECT count(*) FROM staging_rss").fetchone() == (1,)
+
+    sync_feed(username="someone", xml=feed(item))
+    enrich_all(client=FakeClient())
+    assert library.execute("SELECT liked FROM films WHERE tmdb_id = 238").fetchone() == (True,)

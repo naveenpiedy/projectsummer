@@ -193,11 +193,9 @@ def _ingest_directory(directory: Path, *, reported_as: Path, replace_rss: bool) 
         diary = _ingest_diary(conn, directory, skipped)
         if replace_rss:
             conn.execute("DELETE FROM staging_rss")
-        else:
-            # A corrected or deleted viewing need not have an exact match.
-            # Compare logging dates, since a new entry can be backdated.
-            if (directory / "diary.csv").is_file():
-                conn.execute("DELETE FROM staging_rss WHERE logged_date <= (SELECT max(logged_date) FROM staging_diary)")
+        elif (directory / "diary.csv").is_file():
+            # Only a new diary can supersede feed entries. Wait until the
+            # rebuild to see which exported viewings can actually be matched.
             conn.execute("UPDATE staging_rss SET before_import = TRUE")
         list_count, entry_count = _ingest_lists(conn, directory, skipped)
         profile = _ingest_profile(conn, directory, skipped)
