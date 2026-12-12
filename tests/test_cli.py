@@ -609,3 +609,17 @@ def test_doctor_does_not_bootstrap_an_old_schema(app, tmp_path):
     assert any(c["area"] == "library" and c["status"] == "fail" for c in json.loads(result.stdout)["checks"])
     with duckdb.connect(str(path), read_only=True) as conn:
         assert conn.execute("SHOW TABLES").fetchall() == [("legacy",)]
+
+
+@pytest.mark.parametrize("title", ["千と千尋の神隠し", "霸王别姬", "살인의 추억"])
+def test_wide_titles_fit_when_terminal_has_room(monkeypatch, title):
+    import io
+
+    from rich.console import Console
+
+    from projectsummer import cli
+
+    buffer = io.StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=buffer, width=100))
+    cli._render_rows([{"title": title, "year": 2001}])
+    assert title in buffer.getvalue()

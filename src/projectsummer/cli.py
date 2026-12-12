@@ -23,6 +23,7 @@ from typing import Annotated, Any
 
 import typer
 from pydantic import BaseModel
+from rich.cells import cell_len
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import (
@@ -434,9 +435,9 @@ def _column_widths(headers: list[str], cells: list[list[str]], *, longest_word: 
         for n, cell in enumerate(row):
             plain = Text.from_markup(cell).plain
             if longest_word:
-                width = min(max((len(word) for word in plain.split()), default=0), _FOLDED_CELL)
+                width = min(max((cell_len(word) for word in plain.split()), default=0), _FOLDED_CELL)
             else:
-                width = max((len(line) for line in plain.splitlines()), default=0)
+                width = max((cell_len(line) for line in plain.splitlines()), default=0)
             widths[n] = max(widths[n], width)
     return widths
 
