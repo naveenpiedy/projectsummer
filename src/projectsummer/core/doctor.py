@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import duckdb
 import requests
 
 from projectsummer import __version__, config
-from projectsummer.core import db, registry
+from projectsummer.core import db, registry, resolve
 from projectsummer.core.enrich import TMDBClient, pending_ids
 from projectsummer.core.errors import LetterboxdError
 from projectsummer.core.results import Result
@@ -39,14 +40,15 @@ class Diagnosis(Result):
 
 
 def _library(path: Path) -> list[Check]:
-    if not path.is_file():
+    active = db.database_path()
+    if active is None and not path.is_file():
         return [Check(area="library", status="warn", detail="No library yet. Run summer setup EXPORT.zip.")]
     try:
-        with db.session(path, read_only=True, external_access=False) as conn:
-            pending = conn.execute("""
-                SELECT count(*) FROM staging_films s LEFT JOIN film_identity i USING (letterboxd_uri)
-                WHERE i.tmdb_id IS NULL
-            """).fetchone()[0]
+        if active is not None and active != path:
+            return [Check(area="library", status="fail", detail="Close the other library before checking this one.")]
+        session = nullcontext(db.get_connection()) if active else db.session(path, read_only=True, external_access=False)
+        with session as conn:
+            pending = len(resolve.unresolved_uris())
             checks = [Check(area="library", status="ok", detail=f"Schema {db.schema_version(conn)}.")]
             if db.library_state() == "empty":
                 checks.append(Check(area="import", status="warn", detail="Run summer setup EXPORT.zip."))
@@ -65,7 +67,7 @@ def diagnose(
     database: Path | None = None, *, online: bool = False, output: Path | None = None
 ) -> Diagnosis:
     """Online authentication is an explicit CLI option and never an MCP operation."""
-    path = database or config.db_path()
+    path = database or db.database_path() or config.db_path()
     checks = [Check(area="versions", status="ok", detail=f"Summer {__version__}, DuckDB {duckdb.__version__}")]
     checks.extend(_library(path))
     folder = output or config.output_dir(path)

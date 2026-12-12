@@ -14,9 +14,8 @@ from projectsummer import config
 
 
 @pytest.fixture(autouse=True)
-def fresh_env(monkeypatch, tmp_path, isolated_settings):
+def fresh_env(monkeypatch, isolated_settings):
     """Forget any .env already loaded, and keep tests off the real one."""
-    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / config.APP_NAME)
     monkeypatch.setattr(config, "_env_loaded", False)
     for name in (config.TMDB_TOKEN_ENV, config.USERNAME_ENV, config.DB_PATH_ENV):
         monkeypatch.delenv(name, raising=False)

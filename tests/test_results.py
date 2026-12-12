@@ -116,3 +116,27 @@ def test_a_read_plugin_runs_on_a_read_only_connection(item, library):
             pytest.fail(f"{item.name} is marked read but did something a read-only connection refuses: {error}")
 
     assert isinstance(result, item.result_type)
+
+
+def test_doctor_reuses_the_active_library(library, monkeypatch):
+    from projectsummer import config
+    from projectsummer.core.plugins.doctor import doctor
+
+    monkeypatch.setattr(config, "db_path", lambda: library)
+    with db.session(library, read_only=True):
+        result = doctor()
+        assert any(c.area == "library" and c.status == "ok" for c in result.checks)
+
+
+def test_doctor_counts_list_only_uris(library):
+    from projectsummer.core.doctor import diagnose
+    from projectsummer.core.resolve import unresolved_uris
+
+    with db.session(library) as conn:
+        conn.execute("INSERT INTO film_identity (letterboxd_uri, tmdb_id) SELECT letterboxd_uri, 1 FROM staging_films")
+        conn.execute("INSERT INTO list_entries (list_id, entry_position, name, letterboxd_uri) "
+                     "SELECT list_id, 99, 'Extra', 'https://boxd.it/extra' FROM lists")
+        count = len(unresolved_uris())
+    assert count > 0
+    result = diagnose(library)
+    assert any(c.area == "resolution" and c.detail.startswith(f"{count} ") for c in result.checks)

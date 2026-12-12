@@ -31,10 +31,11 @@ SAMPLE_FILMS = [
 
 
 @pytest.fixture(autouse=True)
-def isolated_settings(monkeypatch):
+def isolated_settings(monkeypatch, tmp_path):
     """Tests opt into reading their own settings in test_config."""
     from projectsummer import config
 
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / config.APP_NAME)
     monkeypatch.setattr(config, "_env_loaded", True)
     for key in (config.DB_PATH_ENV, config.TMDB_TOKEN_ENV, config.USERNAME_ENV,
                 config.MCP_READ_ONLY_ENV, registry.PLUGIN_PATH_ENV):
