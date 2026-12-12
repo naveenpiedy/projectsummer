@@ -11,7 +11,7 @@ dependencies = [
     # release before 4.0 has the descendant-combinator DoS (CVE-2026-126190).
     # 4.0 needs Python 3.11.5, hence requires-python above.
     "soupsieve>=4.0",
-    "duckdb>=1.5.5,<3",
+    "duckdb>=2.0.1,<3",
     "pydantic>=2.13.5",
     "python-dotenv>=1.0",
     "requests>=2.34.2",

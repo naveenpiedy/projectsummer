@@ -18,17 +18,6 @@ from projectsummer.core.querying import (
 )
 
 
-# DuckDB 1.5 parses this convenience as SELECT, while 2.0 reports PRAGMA.
-def test_database_list_follows_duckdb_statement_type():
-    import duckdb
-
-    if duckdb.__version__.startswith("1."):
-        require_single_select("PRAGMA database_list")
-    else:
-        with pytest.raises(InvalidQueryError):
-            require_single_select("PRAGMA database_list")
-
-
 @pytest.mark.parametrize(
     "sql",
     [
@@ -53,6 +42,7 @@ def test_select_shapes_are_accepted(sql):
         ("DELETE FROM films", "DELETE"),
         ("UPDATE films SET title = 'x'", "UPDATE"),
         ("COPY films TO 'out.csv'", "COPY"),
+        ("PRAGMA database_list", "PRAGMA"),
         ("PRAGMA enable_profiling", "PRAGMA"),
         ("SET threads = 1", "SET"),
         ("CALL start_ui()", "CALL"),

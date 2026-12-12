@@ -1,8 +1,8 @@
 # Draft bug report for DuckDB: WAL replay fails after `COMMENT ON COLUMN`
 
-Status: **not yet filed.** To post at <https://github.com/duckdb/duckdb/issues>
-(search for an existing report first). Project Summer works around it; see
-"Workaround" below and `db.init_schema`.
+Historical report for DuckDB 1.5.5. Project Summer now requires DuckDB
+2.0.1 or later in the 2.x series. The recovery advice still applies to
+older libraries with an unreadable write-ahead log.
 
 ---
 

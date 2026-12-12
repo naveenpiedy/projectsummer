@@ -14,7 +14,7 @@ from the other.
 
 ## Install
 
-Needs Python 3.11.5+.
+Needs Python 3.11.5+ and DuckDB 2.0.1 or later in the 2.x series.
 
 ```bash
 git clone https://github.com/naveenpiedy/projectsummer

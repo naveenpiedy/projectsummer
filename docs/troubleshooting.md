@@ -4,6 +4,14 @@ Every error Project Summer raises deliberately says what to do next. This page
 covers the ones worth more explanation, and a few things that are not errors
 but look like them.
 
+## A diary rebuild reports a duplicate key after reopening
+
+DuckDB 1.5.5 can reject a diary entry when a rebuild deletes and reinserts
+the same key in one transaction. Project Summer requires DuckDB 2.0.1 or
+later in the 2.x series. In a source checkout, run `uv sync --locked` to
+install the pinned version, then retry `summer enrich`. The failed transaction
+leaves the previous diary intact.
+
 ## The library will not open
 
 ### "DuckDB failed to replay letterboxd.duckdb.wal"

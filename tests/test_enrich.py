@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from export_fixture import ALIEN, GODFATHER, SHINING, UNSEEN
 
-from projectsummer.core import credits, db
+from projectsummer.core import credits, db, resolve
 from projectsummer.core.enrich import (
     MissingTokenError,
     as_film_row,
@@ -219,6 +219,31 @@ def resolved(empty_conn, export):
     for uri, tmdb_id in [(SHINING, 694), (ALIEN, 348), (GODFATHER, 238), (UNSEEN, 393)]:
         remember(Identity(letterboxd_uri=uri, slug=f"slug-{tmdb_id}", tmdb_id=tmdb_id))
     return empty_conn
+
+
+def test_enrich_rebuilds_the_same_diary_after_reopening(tmp_path, export, monkeypatch):
+    library = tmp_path / "library.duckdb"
+    ids = {SHINING: 694, ALIEN: 348, GODFATHER: 238, UNSEEN: 393}
+
+    def identity(uri, session):
+        return Identity(letterboxd_uri=uri, slug=f"slug-{ids[uri]}", tmdb_id=ids[uri])
+
+    monkeypatch.setattr(resolve, "fetch_identity", identity)
+    with db.session(library):
+        ingest_export(export)
+    with db.session(library):
+        resolve.resolve_all(delay=0)
+
+    # The rebuild assigns fresh entry ids. Compare every other field after
+    # DuckDB has loaded the unique index from disk in a new session.
+    diary = "SELECT * EXCLUDE (entry_id) FROM diary_entries ORDER BY tmdb_id, watched_date, logged_date"
+    with db.session(library):
+        enrich_all(client=FakeClient())
+        before = db.query(diary)
+        assert len(before) == 3
+    with db.session(library):
+        enrich_all(client=FakeClient())
+        assert db.query(diary) == before
 
 
 def test_enrich_populates_films(resolved):
